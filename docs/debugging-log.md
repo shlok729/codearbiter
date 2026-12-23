@@ -27,6 +27,52 @@ Lesson:
 
 ## Entries
 
+## 2026-12-23: API log lines had no request ID
+
+Milestone: M2
+Component: `apps/api/src/app.ts`
+
+Symptom: an end-to-end run with `curl` showed log lines with a method, path and status but no `requestId`, which `architecture.md` requires. All tests passed.
+Evidence:
+
+```
+{"level":30,...,"req":{"method":"GET","path":"/healthz"},"res":{"status":200},"responseTime":6,"msg":"request completed"}
+```
+
+Root cause: confirmed. The custom `req` serializer replaced pino-http's default one, which carried the ID. `customAttributeKeys.reqId` names the field but does not add it by itself.
+Fix: `quietReqLogger: true`, which binds `requestId` to the request's logger.
+Regression test: `submissions.test.ts`, "returns 202 and stores the submission, run and outbox event".
+Lesson: a test for what logs must not contain says nothing about what they must contain.
+
+## 2026-12-23: database errors quote whole rows
+
+Milestone: M2
+Component: logging
+
+Symptom: found while checking how Prisma 7 reports a failed constraint, before any logging code existed.
+Evidence (values from a throwaway database):
+
+```
+"originalCode":"23514", ... "detail":"Failing row contains (80664bd3-..., b, B@x.io, h, USER, 2026-12-23 15:18:21.722+00)."
+```
+
+Root cause: confirmed. PostgreSQL puts the rejected row in the error detail, and Prisma keeps it in `meta`. For other tables that row would hold a password hash, source code or test data. pino's default error serializer copies such properties into the log.
+Fix: `describeError` logs only the class, codes and stack frames of database errors.
+Regression test: `auth.test.ts`, "omit the row that a database error quotes".
+Lesson: an error object from the database is as sensitive as the data it rejected.
+
+## 2026-12-23: `prisma migrate diff` wrote nothing and exited 0
+
+Milestone: M2
+Component: `packages/database`
+
+Symptom: the first migration file held only the hand-written SQL, with no `CREATE TABLE`.
+Reproduction: `prisma migrate diff --from-empty --to-schema prisma/schema.prisma --script > migration.sql` with no `DATABASE_URL` set.
+Evidence: exit status 0 and empty standard output. The same command with `DATABASE_URL` pointing at an unreachable server printed 247 lines.
+Root cause: suspected. `prisma.config.ts` defines no datasource when the variable is unset. Why the command then stays silent was not investigated.
+Fix: run it with `DATABASE_URL` set. The database tests check that the migrations and the schema do not differ.
+Lesson: check generated files, not just the exit status.
+
 ## 2026-12-23: a program could starve the supervisor and overrun its time limit
 
 Milestone: M1

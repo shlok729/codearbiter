@@ -1,6 +1,6 @@
 # Data model
 
-PostgreSQL through Prisma. Partial indexes, triggers and check constraints that Prisma cannot express are written as SQL in its migrations. IDs are UUIDs and times are `timestamptz`. SQL below is a design sketch to be tested in M2 and M3.
+PostgreSQL through Prisma. Partial indexes, triggers and check constraints that Prisma cannot express are written as SQL in its migrations. IDs are UUIDs and times are `timestamptz(3)`, so that JavaScript dates and page cursors keep full precision. The schema, constraints and triggers were built and tested in M2. The claim, fencing and rejudge SQL below is still a design sketch for M3.
 
 ## Relationships
 
@@ -50,7 +50,7 @@ A null `published_version_id` means the problem is not visible to users. Unpubli
 ### test_cases
 `id`, `problem_version_id`, `ordinal`, `is_sample`, `input`, `expected_output`
 
-- Unique `(problem_version_id, ordinal)`.
+- Unique `(problem_version_id, ordinal)`, deferrable, so tests can be renumbered in one statement.
 - Samples are ordered before hidden tests.
 - Data is stored in PostgreSQL as `bytea`, with size limits enforced by the API. Object storage is unnecessary at this scale.
 
@@ -88,6 +88,7 @@ Indexes: `(processing_lease_until)` where status is `COMPILING` or `JUDGING`, an
 ### submission_test_results
 `id`, `judge_run_id`, `test_case_id`, `outcome`, `time_ms`, `memory_kb`, `stdout_excerpt`, `created_at`
 
+- `stdout_excerpt` is `bytea`, since program output may contain NUL bytes or invalid UTF-8.
 - **Unique `(judge_run_id, test_case_id)`** blocks duplicates on redelivery while allowing rejudges.
 - `stdout_excerpt` is stored only for sample tests. Hidden-test output is never stored.
 
@@ -95,20 +96,27 @@ Indexes: `(processing_lease_until)` where status is `COMPILING` or `JUDGING`, an
 `id`, `judge_run_id`, `event_type`, `payload`, `priority`, `status`, `attempts`, `next_attempt_at`, `locked_at`, `last_error`, `created_at`, `published_at`
 
 - Index `(priority, next_attempt_at)` where status is not `PUBLISHED`.
-- Live submissions have priority over rejudges.
+- Live submissions have priority over rejudges. They use `priority = 1`, and lower goes first.
 - There is no terminal failure state, since dropping an event would strand its run. Repeated failures raise an alert.
 - `PUBLISHED` rows are pruned after a retention period.
 
 ### rejudge_batches
 `id`, `problem_id`, `target_version_id`, `requested_by`, `created_at`
 
+This table and `judge_runs.rejudge_batch_id` are added in M3, with rejudging.
+
 ## Immutability
 
 A trigger on `problem_versions` and `test_cases` rejects updates and deletes when the version is `PUBLISHED`, and inserts of new tests into it. The one-way `DRAFT` to `PUBLISHED` change is allowed. API checks give friendlier errors, but the trigger is the guarantee.
 
+- It also rejects `TRUNCATE`, moving a test into or out of a published version, and creating a version that is already published.
+- The test trigger locks the version `FOR SHARE`. Without that, a test could be inserted while another transaction is publishing.
+- `problems.published_version_id` must name a published version of the same problem.
+- The errors use SQLSTATE `CA001` (immutable) and `CA002` (wrong published version).
+
 ## Key operations
 
-**Create a submission** (one transaction): insert the submission, insert run number 1, set `current_judge_run_id`, insert the outbox event. On an idempotency conflict, return the existing submission if `request_hash` matches; otherwise return an error.
+**Create a submission** (one transaction): look up the idempotency key, resolve the published version, insert the submission with `ON CONFLICT DO NOTHING`, insert run number 1, set `current_judge_run_id`, insert the outbox event. A concurrent duplicate waits on the insert, then reads the winner. Return an existing submission if `request_hash` matches; otherwise return an error.
 
 **Claim outbox events**
 
