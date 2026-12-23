@@ -1,0 +1,129 @@
+# Architecture
+
+## Overview
+
+```
+Browser
+  |
+Reverse proxy (one origin)
+  |-- /        -> web  (Next.js, no judging logic)
+  `-- /api/v1  -> api  (Express control plane)
+                   |
+                   v
+              PostgreSQL  <---- fenced writes -----------+
+                   |                                     |
+                   v                                     |
+           publisher + reaper                            |
+                   |                                     |
+                   v                                     |
+             Redis / BullMQ  ------------------->  judge-worker
+                   ^                                     |
+                   `--- pub/sub status hints ------------+
+                                                         |
+                                                         v
+                                              Docker sandbox containers
+```
+
+PostgreSQL is the source of truth. Redis holds only rebuildable state: jobs, status hints and rate-limit counters.
+
+## Components
+
+| Path | Responsibility | Must not |
+|---|---|---|
+| `apps/web` | User and admin interface | Contain judging logic or access the database |
+| `apps/api` | Auth, validation, REST, SSE | Execute submitted code or reach the Docker socket |
+| `apps/judge-worker` (worker) | Claim runs, call the runner, store results | Serve public traffic |
+| `apps/judge-worker` (publisher) | Publish outbox events and run the reaper | Execute submitted code or reach the Docker socket |
+| `packages/database` | Prisma schema, migrations, claim and fencing helpers | Contain HTTP or judging logic |
+| `packages/shared` | Types, Zod contracts, enums | Depend on other workspace packages |
+| `packages/judge-core` | State machine, comparator, verdict rules | Perform I/O |
+| `packages/runner` | Sandbox orchestration, language adapters, `arbiter-runner` CLI | Access the database or Redis |
+| `docker/sandboxes/{cpp,java,python}` | Sandbox images | Contain secrets |
+| `docker/sandbox-config` | Seccomp profile and supervisor source | |
+
+The worker and publisher share one image and codebase but run as separate processes, so a busy worker cannot delay publishing.
+
+## Submission flow
+
+1. `POST /api/v1/submissions` validates the request and resolves the currently published version.
+2. One PostgreSQL transaction inserts `submissions`, `judge_runs` and `outbox_events`. The API returns 202.
+3. The publisher claims due outbox rows with `FOR UPDATE SKIP LOCKED`, adds a BullMQ job, and marks the row `PUBLISHED`.
+4. The job payload is only `{ "submissionId": "...", "judgeRunId": "..." }`. Its ID is `${judgeRunId}_${outboxEventId}`.
+5. The worker claims the run in PostgreSQL. If the run is complete or has a live lease, the job ends without work.
+6. The worker loads the source and tests, compiles once, and runs tests in order until one fails.
+7. A final transaction stores the verdict, marks remaining tests `SKIPPED` and updates the submission's current run.
+
+Test data for published versions is immutable, so workers may cache it by version ID.
+
+## State machine
+
+| From | To | When |
+|---|---|---|
+| `QUEUED` | `COMPILING` | A worker claims the run |
+| `COMPILING` | `JUDGING` | Compilation succeeds |
+| `COMPILING` | `COMPLETED` | CE |
+| `JUDGING` | `COMPLETED` | All tests pass, or one fails |
+| `COMPILING`, `JUDGING` | `QUEUED` | Infrastructure error or expired lease, with attempts left |
+| `COMPILING`, `JUDGING` | `COMPLETED` | Infrastructure error or expired lease, with no attempts left (IE) |
+
+A worker may also claim a run directly from an expired lease, which returns it to `COMPILING`.
+
+`verdict` is separate from `status` and is set only when the status is `COMPLETED`.
+
+## Reliability
+
+**Delivery is at-least-once.** A job may be delivered or executed more than once. Results stay correct because claims are conditional, writes are fenced and results are unique per run.
+
+**Leases.** A claim increments `lease_token` and `attempt` and sets `processing_lease_until`. The worker renews the lease with a heartbeat. If a renewal fails or finds a newer token, the worker aborts and kills that run's containers.
+
+**Retries.** PostgreSQL owns them. On an infrastructure error the worker returns the run to `QUEUED` and inserts an outbox event whose `next_attempt_at` applies exponential backoff with jitter. After `max_attempts`, the run completes as IE. BullMQ's own retries are off.
+
+**Reaper.** It runs periodically and handles two cases:
+- An expired lease in `COMPILING` or `JUDGING`: re-dispatch, or complete as IE if attempts are used up.
+- A `QUEUED` run with no pending outbox event and no live BullMQ job: re-dispatch.
+
+### Failure handling
+
+| Failure | Outcome |
+|---|---|
+| API crashes before commit | Nothing is stored; the client retries with the same idempotency key |
+| API crashes after commit | The submission proceeds; a retry returns the same submission |
+| Publisher crashes after enqueueing, before marking | The event is published again; the duplicate job has the same ID or fails to claim |
+| Worker crashes mid-run | The lease expires, then the reaper re-dispatches |
+| Worker stalls, then resumes | Its token is stale, so its writes affect no rows |
+| Redis loses all data | Queued runs are re-dispatched by the reaper |
+| PostgreSQL is unavailable | The API returns 503; workers cannot renew leases, so they abort |
+| Docker is unavailable | Infrastructure retry, then IE |
+
+BullMQ requires Redis to use `maxmemory-policy=noeviction`. AOF persistence reduces recovery work but is not needed for correctness.
+
+## Live updates
+
+The browser opens an `EventSource` on the submission. The API sends a snapshot from PostgreSQL, then subscribes to Redis hints. A hint only prompts another PostgreSQL read. A slow fallback poll covers lost hints. Each event holds the full current view, so no replay is needed.
+
+The proxy must not buffer or compress the event stream.
+
+## Web security
+
+- One origin for web and API avoids CORS and keeps session cookies simple. In development, Next.js rewrites `/api`.
+- Sessions use random opaque tokens in `HttpOnly`, `Secure`, `SameSite=Lax` cookies. Only a hash is stored.
+- Passwords use argon2id. Mutating requests must pass an `Origin` check.
+- Login, registration and submission are rate limited.
+
+## Deployment (v1)
+
+One VPS runs everything with Docker Compose.
+
+- **The worker's Docker access is equivalent to root on the host.** A worker compromise is a host compromise. Only the worker gets the socket.
+- **A sandbox escape would expose the database too.** So gVisor is required in production, the VPS hosts nothing else, and backups are stored elsewhere.
+- PostgreSQL, Redis and metrics endpoints are not reachable from the internet.
+- CPUs are split between judging and other services, so web load does not distort timings.
+- If the worker runs in a container, its job directory must be mounted at the same path as on the host. The Docker daemon resolves bind mounts using host paths.
+
+Workers need only PostgreSQL, Redis and Docker addresses, so moving them to another host later is a configuration and network change.
+
+## Observability
+
+- **Logs:** pino JSON with `requestId`, `submissionId`, `judgeRunId` and `attempt`. No source code, test data or credentials.
+- **Metrics:** queue depth, oldest pending outbox event, time to verdict, compile and container start durations, verdict counts, infrastructure retries, reaped leases, fenced-off writes.
+- Basic logs arrive with each component. Prometheus and Grafana arrive in M6.
