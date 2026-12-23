@@ -27,4 +27,86 @@ Lesson:
 
 ## Entries
 
-None yet.
+## 2026-12-23: a program could starve the supervisor and overrun its time limit
+
+Milestone: M1
+Component: `docker/sandbox-config/seccomp.json`
+
+Symptom: a security test passed, but took 12.1 s for a program with a 500 ms CPU limit.
+Reproduction: the program calls `sched_setscheduler(1, SCHED_IDLE, ...)`, pins PID 1 and itself to one CPU with `sched_setaffinity`, then forks 8 busy children. Limit 500 ms, `JUDGE_CPUSET=0-11`.
+Evidence:
+
+```
+                              before                      after
+no attack                     cpu ms 505   wall ms 466    cpu ms 507 wall ms 499
+setpriority(1, 19) + pin      cpu ms 1640  wall ms 1639   cpu ms 502 wall ms 503
+SCHED_IDLE + pin              cpu ms 8585  wall ms 8596   cpu ms 501 wall ms 502
+```
+
+Root cause: confirmed. Linux lets a process change the scheduling of any process with the same uid, and the supervisor shares the program's uid. A starved supervisor checks limits late. An unprivileged process cannot undo `SCHED_IDLE` or a higher nice value. The verdict stayed TLE. A longer stall could have reached the host deadline and become an infrastructure error, which is retried (not observed).
+Fix: the seccomp profile allows `sched_setscheduler`, `sched_setparam`, `sched_setattr`, `sched_setaffinity`, `setpriority` and `prlimit64` only on the calling process. Docker's stock profile also let a program call `prlimit64` on PID 1. See D24.
+Alternatives considered: running the supervisor as another uid, which needs privileges that `--cap-drop=ALL` removes.
+Regression test: `supervisor.test.ts`, "cannot be starved of CPU time by the program". It checks each call's error and the CPU time used.
+Lesson: the first version of this test checked only the verdict. A limit test must also check how late the limit was enforced.
+
+## 2026-12-23: GCC removed the memory writes in two test programs
+
+Milestone: M1
+Component: runner tests
+
+Symptom: a program that should touch 64 MiB reported a `memory.peak` of 5.3 MiB.
+Root cause: confirmed. At `-O2` GCC drops `malloc` followed by `memset` when the memory is never read.
+Fix: the test programs write through a `volatile` pointer.
+Lesson: check that a test program does what it claims before suspecting the measurement.
+
+## 2026-12-23: baseline experiment for start-up cost, memory and CPU pinning
+
+Milestone: M1
+Component: measurement
+
+Hardware: Intel Core i7-13620H laptop **on battery**, `powersave` governor, 15 GiB RAM, Linux 6.17.0-23-generic, Docker 29.10.2, `runc`. The absolute times may differ on mains power or a server.
+
+**Part 1:** `experiments/m1-baseline/run.sh 30`, a static probe running as PID 1 (load average 0.39 at the start).
+
+```
+== container lifecycle, ms (docker CLI, probe exits at once)
+create: n=30 min=65 median=74.5 p95=86 max=87
+start: n=30 min=227 median=243.5 p95=263 max=303
+rm: n=30 min=39 median=46.5 p95=53 max=58
+total: n=30 min=346 median=365.5 p95=384 max=438
+== memory at PID 1 entry, KiB
+limit 16MiB peak:    n=30 min=4740 median=5306 p95=5636 max=6224
+limit 64MiB peak:    n=30 min=4804 median=5158 p95=5768 max=6056
+limit 256MiB peak:    n=30 min=4768 median=5094 p95=5564 max=5612
+limit 256MiB current: n=30 min=1276 median=1784 p95=2368 max=2384
+== final memory.peak minus bytes touched, KiB (limit 256MiB)
+touched 1MiB: n=30 min=3752 median=4302 p95=4800 max=4840
+touched 4MiB: n=30 min=1544 median=2028 p95=2476 max=2600
+touched 16MiB: n=30 min=1248 median=1902 p95=2260 max=2780
+touched 128MiB: n=30 min=1468 median=1834 p95=2196 max=2504
+== fixed work (300000000 xorshift rounds), cgroup CPU ms
+cpuset none: n=30 min=829.7 median=835.75 p95=849.6 max=852.9
+cpuset 0: n=30 min=831.3 median=832.6 p95=837.3 max=837.5
+cpuset 0-11: n=30 min=829.7 median=839.05 p95=853.9 max=854.4
+cpuset 12: n=30 min=940.7 median=958.3 p95=976.0 max=985.5
+cpuset 12-15: n=30 min=943.0 median=960.4 p95=973.6 max=986.1
+```
+
+**Part 2:** `JUDGE_CPUSET=0-11 node experiments/m1-baseline/runner.mjs 25`, a small C++ program through the real runner and supervisor.
+
+```
+== static: compile CPU 2683 ms, peak 272 MiB, artifact 1799368 bytes
+runProgram, wall ms: n=25 min=334.9 median=363.4 p95=396.1 max=416.0
+program CPU, ms: n=25 min=0.8 median=1.1 p95=1.3 max=1.4
+memory.peak, KiB: n=25 min=5068.0 median=5624.0 p95=6112.0 max=6340.0
+== dynamic: compile CPU 2740 ms, peak 273 MiB, artifact 14488 bytes
+runProgram, wall ms: n=25 min=331.4 median=362.6 p95=397.1 max=402.0
+program CPU, ms: n=25 min=2.1 median=2.5 p95=2.8 max=3.1
+memory.peak, KiB: n=25 min=5276.0 median=5664.0 p95=6116.0 max=6336.0
+```
+
+Findings:
+- `memory.peak` starts at about 5 MiB, left by container start-up before the program runs. Programs smaller than that all report about the same value. Larger ones report about 2 MiB more than they touched. It is suitable as an upper bound (D23).
+- Slow cores used about 15% more CPU time for the same work. Unpinned runs happened to stay on fast cores here because the machine was idle. That is not guaranteed under load, so pinning still matters.
+- With pinning, the slowest run was within about 3% of the fastest for this one CPU-bound loop. Memory-heavy programs and a busy host were not measured.
+- Each test costs about 365 ms of container overhead, far more than a typical small program (D18).
