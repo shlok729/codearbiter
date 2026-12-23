@@ -8,6 +8,7 @@ const MIB = 1024 * KIB;
 export const MAX_SOURCE_BYTES = 64 * KIB;
 export const MAX_TEST_INPUT_BYTES = 16 * MIB;
 export const MAX_EXPECTED_OUTPUT_BYTES = 8 * MIB;
+export const MAX_VERSION_TEST_BYTES = 64 * MIB;
 
 /** Limits a problem may set for one test. */
 export const ProblemLimits = z.strictObject({

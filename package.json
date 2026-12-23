@@ -11,7 +11,10 @@
     "lint": "eslint .",
     "test:unit": "pnpm -r test:unit",
     "sandbox:build": "docker build -t codearbiter/sandbox-cpp:dev -f docker/sandboxes/cpp/Dockerfile docker",
-    "arbiter-runner": "node packages/runner/src/cli.ts"
+    "arbiter-runner": "node packages/runner/src/cli.ts",
+    "db:migrate": "pnpm --filter @codearbiter/database migrate",
+    "db:seed": "pnpm --filter @codearbiter/database seed",
+    "api": "pnpm --filter @codearbiter/api start"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

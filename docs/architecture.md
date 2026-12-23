@@ -108,7 +108,9 @@ The proxy must not buffer or compress the event stream.
 - One origin for web and API avoids CORS and keeps session cookies simple. In development, Next.js rewrites `/api`.
 - Sessions use random opaque tokens in `HttpOnly`, `Secure`, `SameSite=Lax` cookies. Only a hash is stored.
 - Passwords use argon2id. Mutating requests must pass an `Origin` check.
-- Login, registration and submission are rate limited.
+- Login, registration and submission are rate limited. Counters live in Redis, and each API process falls back to a stricter limit of its own without it.
+- The API checks, in order: origin, session and role, rate limit, and only then reads the body.
+- Every response is validated against its strict contract before it is sent. ESLint forbids `apps/api` from importing the runner or `child_process`.
 
 ## Deployment (v1)
 
@@ -120,10 +122,13 @@ One VPS runs everything with Docker Compose.
 - CPUs are split between judging and other services, so web load does not distort timings.
 - If the worker runs in a container, its job directory must be mounted at the same path as on the host. The Docker daemon resolves bind mounts using host paths.
 
+- The runner drives Docker through its CLI, not the Engine API (D21), so the worker's image needs the `docker` client.
+- Behind a proxy, the API needs `TRUSTED_PROXY_HOPS` set, or every client shares one rate limit.
+
 Workers need only PostgreSQL, Redis and Docker addresses, so moving them to another host later is a configuration and network change.
 
 ## Observability
 
-- **Logs:** pino JSON with `requestId`, `submissionId`, `judgeRunId` and `attempt`. No source code, test data or credentials.
+- **Logs:** pino JSON with `requestId`, `submissionId`, `judgeRunId` and `attempt`. No source code, test data or credentials. Database errors are logged by code only, because their messages can quote whole rows.
 - **Metrics:** queue depth, oldest pending outbox event, time to verdict, compile and container start durations, verdict counts, infrastructure retries, reaped leases, fenced-off writes.
 - Basic logs arrive with each component. Prometheus and Grafana arrive in M6.

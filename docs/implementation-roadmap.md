@@ -11,7 +11,7 @@ Each command is created in the milestone that first lists it. M1's exist; later 
 
 ## M1: C++20 execution engine
 
-**Status:** implemented, awaiting the user's review.
+**Status:** complete, merged and tagged `m1-complete`.
 
 **Scope:** pnpm workspace and tooling, `packages/shared`, `packages/judge-core`, `packages/runner`, the supervisor, the C++ sandbox image and the `arbiter-runner` CLI. No database, queue, API or UI.
 
@@ -40,6 +40,8 @@ pnpm --filter @codearbiter/runner test:security
 The Docker suites build the sandbox image first. Set `JUDGE_CPUSET` to pin sandboxes to one core type.
 
 ## M2: Data and API
+
+**Status:** implemented, awaiting the user's review.
 
 **Scope:** `packages/database`, `apps/api`, development Compose file for PostgreSQL and Redis, auth, problems, versions, tests, submission creation and history, outbox rows. Submissions stay `QUEUED`.
 
@@ -142,6 +144,10 @@ Buying a VPS, configuring a domain and opening registration are the user's actio
 ## Ideas outside the current scope
 
 - **Pre-created containers.** M1 measured about 365 ms of container overhead per test. Creating the next container while the current one runs could hide part of it without reusing any container. Measure again on the production host first.
+
+- **Statement timeout.** The API limits how long it waits to connect to PostgreSQL, not how long a query may run. A server that accepts connections but hangs would stall requests. Only `/readyz` has its own deadline.
+- **Smaller limit for sample tests.** A sample may be as large as any test (16 MiB), and the problem page returns every sample in full.
+- **Cleanup.** Expired sessions are removed only when their user logs in again.
 
 ## Requirement coverage
 

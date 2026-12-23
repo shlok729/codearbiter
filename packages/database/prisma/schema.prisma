@@ -1,0 +1,254 @@
+// Constraints that this syntax cannot express live in the migration SQL.
+
+generator client {
+  provider               = "prisma-client"
+  output                 = "../src/generated/prisma"
+  runtime                = "nodejs"
+  moduleFormat           = "esm"
+  generatedFileExtension = "ts"
+  importFileExtension    = "ts"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum UserRole {
+  USER
+  ADMIN
+
+  @@map("user_role")
+}
+
+enum Language {
+  CPP20
+  JAVA
+  PYTHON
+
+  @@map("language")
+}
+
+enum VersionState {
+  DRAFT
+  PUBLISHED
+
+  @@map("version_state")
+}
+
+enum RunStatus {
+  QUEUED
+  COMPILING
+  JUDGING
+  COMPLETED
+
+  @@map("run_status")
+}
+
+enum Verdict {
+  AC
+  WA
+  TLE
+  MLE
+  RE
+  CE
+  IE
+
+  @@map("verdict")
+}
+
+enum TestOutcome {
+  AC
+  WA
+  TLE
+  MLE
+  RE
+  SKIPPED
+
+  @@map("test_outcome")
+}
+
+enum OutboxStatus {
+  PENDING
+  PUBLISHING
+  PUBLISHED
+
+  @@map("outbox_status")
+}
+
+model User {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  username     String
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  role         UserRole @default(USER)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  sessions        Session[]
+  submissions     Submission[]
+  createdProblems Problem[]
+  createdVersions ProblemVersion[]
+
+  @@map("users")
+}
+
+model Session {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  tokenHash String   @unique @map("token_hash")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+model Problem {
+  id                 String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  slug               String   @unique
+  publishedVersionId String?  @unique @map("published_version_id") @db.Uuid
+  createdBy          String   @map("created_by") @db.Uuid
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  creator          User             @relation(fields: [createdBy], references: [id])
+  publishedVersion ProblemVersion?  @relation("PublishedVersion", fields: [publishedVersionId], references: [id])
+  versions         ProblemVersion[] @relation("ProblemVersions")
+
+  @@index([createdAt, id])
+  @@map("problems")
+}
+
+model ProblemVersion {
+  id                String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  problemId         String       @map("problem_id") @db.Uuid
+  versionNumber     Int          @map("version_number")
+  state             VersionState @default(DRAFT)
+  title             String
+  statementMd       String       @map("statement_md")
+  timeLimitMs       Int          @map("time_limit_ms")
+  memoryLimitMb     Int          @map("memory_limit_mb")
+  languageOverrides Json?        @map("language_overrides")
+  createdBy         String       @map("created_by") @db.Uuid
+  createdAt         DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  publishedAt       DateTime?    @map("published_at") @db.Timestamptz(3)
+
+  problem     Problem      @relation("ProblemVersions", fields: [problemId], references: [id])
+  publishedAs Problem?     @relation("PublishedVersion")
+  creator     User         @relation(fields: [createdBy], references: [id])
+  testCases   TestCase[]
+  submissions Submission[]
+  judgeRuns   JudgeRun[]
+
+  @@unique([problemId, versionNumber])
+  @@map("problem_versions")
+}
+
+model TestCase {
+  id               String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  problemVersionId String  @map("problem_version_id") @db.Uuid
+  ordinal          Int
+  isSample         Boolean @map("is_sample")
+  input            Bytes
+  expectedOutput   Bytes   @map("expected_output")
+
+  problemVersion ProblemVersion         @relation(fields: [problemVersionId], references: [id])
+  results        SubmissionTestResult[]
+
+  // Deferrable in the migration, so tests can be renumbered in one statement.
+  @@unique([problemVersionId, ordinal])
+  @@map("test_cases")
+}
+
+model Submission {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId            String   @map("user_id") @db.Uuid
+  problemVersionId  String   @map("problem_version_id") @db.Uuid
+  language          Language
+  sourceCode        String   @map("source_code")
+  idempotencyKey    String   @map("idempotency_key")
+  requestHash       String   @map("request_hash")
+  currentJudgeRunId String?  @unique @map("current_judge_run_id") @db.Uuid
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user            User           @relation(fields: [userId], references: [id])
+  problemVersion  ProblemVersion @relation(fields: [problemVersionId], references: [id])
+  currentJudgeRun JudgeRun?      @relation("CurrentRun", fields: [currentJudgeRunId], references: [id])
+  judgeRuns       JudgeRun[]     @relation("SubmissionRuns")
+
+  @@unique([userId, idempotencyKey])
+  @@index([userId, createdAt(sort: Desc), id(sort: Desc)])
+  @@map("submissions")
+}
+
+model JudgeRun {
+  id                     String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  submissionId           String    @map("submission_id") @db.Uuid
+  runNumber              Int       @map("run_number")
+  problemVersionId       String    @map("problem_version_id") @db.Uuid
+  status                 RunStatus @default(QUEUED)
+  verdict                Verdict?
+  verdictReason          String?   @map("verdict_reason")
+  attempt                Int       @default(0)
+  maxAttempts            Int       @default(3) @map("max_attempts")
+  lockedBy               String?   @map("locked_by")
+  processingLeaseUntil   DateTime? @map("processing_lease_until") @db.Timestamptz(3)
+  leaseToken             BigInt    @default(0) @map("lease_token")
+  effectiveTimeLimitMs   Int?      @map("effective_time_limit_ms")
+  effectiveMemoryLimitMb Int?      @map("effective_memory_limit_mb")
+  maxTimeMs              Int?      @map("max_time_ms")
+  maxMemoryKb            Int?      @map("max_memory_kb")
+  compileOutput          String?   @map("compile_output")
+  sandboxRuntime         String?   @map("sandbox_runtime")
+  sandboxImage           String?   @map("sandbox_image")
+  createdAt              DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  startedAt              DateTime? @map("started_at") @db.Timestamptz(3)
+  completedAt            DateTime? @map("completed_at") @db.Timestamptz(3)
+
+  submission     Submission             @relation("SubmissionRuns", fields: [submissionId], references: [id])
+  currentFor     Submission?            @relation("CurrentRun")
+  problemVersion ProblemVersion         @relation(fields: [problemVersionId], references: [id])
+  testResults    SubmissionTestResult[]
+  outboxEvents   OutboxEvent[]
+
+  @@unique([submissionId, runNumber])
+  @@map("judge_runs")
+}
+
+model SubmissionTestResult {
+  id            String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  judgeRunId    String      @map("judge_run_id") @db.Uuid
+  testCaseId    String      @map("test_case_id") @db.Uuid
+  outcome       TestOutcome
+  timeMs        Int?        @map("time_ms")
+  memoryKb      Int?        @map("memory_kb")
+  // Bytes, because program output may hold NUL bytes or invalid UTF-8.
+  stdoutExcerpt Bytes?      @map("stdout_excerpt")
+  createdAt     DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  judgeRun JudgeRun @relation(fields: [judgeRunId], references: [id])
+  testCase TestCase @relation(fields: [testCaseId], references: [id])
+
+  @@unique([judgeRunId, testCaseId])
+  @@map("submission_test_results")
+}
+
+model OutboxEvent {
+  id            String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  judgeRunId    String       @map("judge_run_id") @db.Uuid
+  eventType     String       @map("event_type")
+  payload       Json
+  priority      Int
+  status        OutboxStatus @default(PENDING)
+  attempts      Int          @default(0)
+  nextAttemptAt DateTime     @default(now()) @map("next_attempt_at") @db.Timestamptz(3)
+  lockedAt      DateTime?    @map("locked_at") @db.Timestamptz(3)
+  lastError     String?      @map("last_error")
+  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  publishedAt   DateTime?    @map("published_at") @db.Timestamptz(3)
+
+  judgeRun JudgeRun @relation(fields: [judgeRunId], references: [id])
+
+  @@index([judgeRunId])
+  @@map("outbox_events")
+}

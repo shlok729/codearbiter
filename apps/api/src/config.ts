@@ -1,0 +1,38 @@
+import { z } from 'zod';
+
+const Flag = z.enum(['true', 'false']).transform((value) => value === 'true');
+const count = (fallback: number) => z.coerce.number().int().min(1).default(fallback);
+
+const Environment = z.object({
+  DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
+  REDIS_URL: z.url({ protocol: /^rediss?$/ }).optional(),
+  /** The only origin allowed to send mutating requests. */
+  APP_ORIGIN: z.url({ protocol: /^https?$/ }).transform((value) => new URL(value).origin),
+  API_HOST: z.string().default('127.0.0.1'),
+  API_PORT: z.coerce.number().int().min(0).max(65_535).default(4000),
+  /** Turn off only for local development over plain HTTP. */
+  COOKIE_SECURE: Flag.default(true),
+  /** Public registration stays off until the M5 isolation tests pass. */
+  REGISTRATION_ENABLED: Flag.default(false),
+  /** Reverse proxies in front of the API, needed to see real client addresses. */
+  TRUSTED_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(0),
+  SESSION_TTL_HOURS: count(168),
+  RATE_LIMIT_AUTH_IP_PER_MINUTE: count(30),
+  RATE_LIMIT_AUTH_ACCOUNT_PER_MINUTE: count(10),
+  RATE_LIMIT_SUBMISSIONS_PER_MINUTE: count(10),
+  LOG_LEVEL: z.enum(['silent', 'error', 'warn', 'info', 'debug']).default('info'),
+});
+
+export type Config = z.infer<typeof Environment>;
+
+export function loadConfig(env: NodeJS.ProcessEnv): Config {
+  // Empty variables count as unset.
+  const present = Object.fromEntries(Object.entries(env).filter(([, value]) => value !== ''));
+  const parsed = Environment.safeParse(present);
+  if (!parsed.success) {
+    // Names and reasons only: a rejected value may be a password.
+    const problems = parsed.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`);
+    throw new Error(`Invalid configuration:\n${problems.join('\n')}`);
+  }
+  return parsed.data;
+}

@@ -125,6 +125,33 @@ Each entry gives the decision, why it was made, what else was considered and wha
 **Why:** on 2026-12-23 npm's `latest` was 7.1.2, but typescript-eslint 8.77.0 supports only versions below 6.1.
 **Cost:** upgrade once typescript-eslint supports 7.
 
+## M2 implementation choices
+
+### D26. Prisma's `prisma-client` generator, with a driver adapter
+**Why:** it emits TypeScript that runs under Node's type stripping (D20), checked with `tsc` and by loading it. Prisma 7 connects through `@prisma/adapter-pg`.
+**Cost:** the client is generated on install into a git-ignored folder.
+
+### D27. Hidden tests are write-only, even for admins
+**Why:** no response may carry hidden data, for any role. A stolen admin session cannot read tests out.
+**Alternative:** let admins download hidden tests, which authoring tools often allow.
+**Cost:** admins must keep their own copy. Sizes and SHA-256 let them check what is stored.
+
+### D28. Responses are validated against strict contracts
+**Why:** a query that selects too much then causes a 500, not a leak.
+**Cost:** a small amount of work per response, and contracts must change with the views.
+
+### D29. Sessions and password hashing without a framework
+**Why:** a 256-bit random token stored as SHA-256 is small enough to own. Passwords use argon2id at 19 MiB, 2 iterations (the OWASP minimum) through `@node-rs/argon2`, which ships prebuilt binaries.
+**Cost:** sessions expire after a fixed time and are not extended by use.
+
+### D30. `rate-limiter-flexible` with an in-memory fallback
+**Why:** submissions must keep working when Redis is down (the API contract).
+**Cost:** without Redis each process counts separately, so the limit is halved.
+
+### D31. Integration tests use the Docker CLI, not Testcontainers
+**Why:** the runner already drives Docker this way, and it adds no dependency. Each test file gets a database cloned from a migrated template.
+**Cost:** about a hundred lines of helper code.
+
 ## Not yet verified
 
 | Assumption | Checked in |
@@ -132,4 +159,5 @@ Each entry gives the decision, why it was made, what else was considered and wha
 | Timings stay stable for memory-heavy programs and on a busy host | M6 |
 | Supervisor protections work under `runsc` (tested under `runc` in M1) | M5 |
 | Memory and MLE can be measured under gVisor | M5 |
-| Current major versions of the toolchain work together (M1's do) | M2, M4 |
+| Current major versions of the toolchain work together (M1's and M2's do) | M4 |
+| The CI workflow passes on GitHub (its commands pass locally) | First push |

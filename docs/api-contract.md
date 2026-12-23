@@ -6,6 +6,8 @@ Base path `/api/v1`, JSON bodies, camelCase fields. Schemas live in `@codearbite
 
 - **Auth:** an `HttpOnly` session cookie. No tokens in URLs or response bodies.
 - **CSRF:** mutating requests must have an `Origin` header matching the configured site.
+- **Bodies:** JSON, uncompressed. Unknown fields are rejected.
+- **Request ID:** every response has `X-Request-Id`, which errors and logs repeat.
 - **Pagination:** `?limit=20&cursor=...` returns `{ "items": [], "nextCursor": null }`.
 - **Other users' submissions** return 404, not 403, so IDs reveal nothing.
 - **Errors:**
@@ -24,6 +26,7 @@ Base path `/api/v1`, JSON bodies, camelCase fields. Schemas live in `@codearbite
 | 413 | `PAYLOAD_TOO_LARGE` |
 | 422 | `IDEMPOTENCY_KEY_REUSED`, `LANGUAGE_NOT_AVAILABLE`, `VERSION_NOT_PUBLISHABLE` |
 | 429 | `RATE_LIMITED`, with `Retry-After` |
+| 500 | `INTERNAL_ERROR` |
 | 503 | `SERVICE_UNAVAILABLE` |
 
 ## Auth
@@ -35,7 +38,12 @@ Base path `/api/v1`, JSON bodies, camelCase fields. Schemas live in `@codearbite
 | `POST /auth/logout` | Deletes the session | 204 |
 | `GET /auth/me` | Current user | 200 |
 
-Login gives the same error for an unknown email and a wrong password.
+Login gives the same error for an unknown email and a wrong password. Both return `{ "user": { "id", "username", "email", "role", "createdAt" } }`, as does `GET /auth/me`.
+
+- Usernames are 3 to 30 letters, digits, `_` or `-`, unique regardless of case. Passwords are 8 to 128 characters. Emails are stored in lower case.
+- Registration returns `REGISTRATION_DISABLED` unless `REGISTRATION_ENABLED=true` (the launch gate in `PRD.md`).
+- Registering or logging in replaces the session the browser already had.
+- Login and registration are limited per address, and per address and email.
 
 ## Problems
 
@@ -44,7 +52,7 @@ Login gives the same error for an unknown email and a wrong password.
 | `GET /problems` | List published problems |
 | `GET /problems/:slug` | Statement, limits, languages and sample tests |
 
-The response never includes hidden tests or how many there are.
+Both show published problems only, for every role. Admins list the rest under `/admin/problems`. The response never includes hidden tests or how many there are.
 
 ## Submissions
 
@@ -63,11 +71,13 @@ Response `202 Accepted`:
 ```
 
 - The server selects the currently published version. The client cannot choose one.
+- The key is 1 to 200 visible ASCII characters and belongs to the user.
+- A replay returns the first run's current status. It works even if the problem has since been unpublished.
 - Source is limited to 64 KiB.
 - Repeating a key with the same body returns the original submission with 202 and `Idempotent-Replay: true`. A different body returns 422.
 - `JAVA` and `PYTHON` return `LANGUAGE_NOT_AVAILABLE` until M5.
 
-### `GET /submissions`
+### `GET /me/submissions`
 
 The user's own submissions, newest first, with an optional `problemId` filter. Source is omitted.
 
@@ -143,12 +153,16 @@ All routes require the `ADMIN` role and are under `/admin`.
 | `POST /admin/versions/:id/test-cases` | Add a test to a draft |
 | `PATCH /admin/test-cases/:id` | Edit a draft's test |
 | `DELETE /admin/test-cases/:id` | Remove a draft's test |
-| `POST /admin/versions/:id/publish` | Freeze the version and make it current |
+| `POST /admin/versions/:id/publish` | Freeze the version and make it current. A published one is only made current again |
 | `POST /admin/problems/:id/unpublish` | Hide the problem |
 | `POST /admin/problems/:id/rejudges` | Rejudge against the published version |
 | `GET /admin/rejudges/:id` | Rejudge progress |
 
 - Publishing requires a title, a statement, valid limits and at least one test.
+- `POST /admin/problems` takes `{ slug, title? }`. `PATCH /admin/versions/:id` takes any of `title`, `statementMd`, `timeLimitMs`, `memoryLimitMb`. A test case is `{ isSample, input, expectedOutput }`, and `PATCH` takes any of those.
+- Test data is UTF-8 text. The server numbers the tests, samples first.
+- **Hidden tests are write-only, also for admins.** A version shows each test's ordinal, byte sizes and SHA-256, and the data of sample tests only. Making a hidden test a sample requires sending both texts again.
+- The rejudge routes arrive in M3.
 - Changing a published version returns `VERSION_IMMUTABLE`.
 - Each test input is limited to 16 MiB, each expected output to 8 MiB, and each version to 64 MiB in total.
 
@@ -157,7 +171,7 @@ All routes require the `ADMIN` role and are under `/admin`.
 | Path | Purpose |
 |---|---|
 | `GET /healthz` | Process is running |
-| `GET /readyz` | PostgreSQL is reachable. A Redis outage is reported as degraded, not as unready |
+| `GET /readyz` | `{ status, postgres, redis }`. 503 if PostgreSQL is unreachable. A Redis outage, or no Redis, is 200 with status `degraded` |
 | `GET /metrics` | Prometheus metrics (M6) |
 
 These are outside `/api/v1` and are not exposed by the public proxy.
