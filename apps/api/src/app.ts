@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { isDatabaseUnavailable, sqlState, VERSION_IMMUTABLE_STATE } from '@codearbiter/database';
+import { describeError, isDatabaseUnavailable, sqlState, VERSION_IMMUTABLE_STATE } from '@codearbiter/database';
 import { ApiError, ERROR_STATUS } from '@codearbiter/shared';
 import express, { type ErrorRequestHandler, type Express, type RequestHandler } from 'express';
 import { pinoHttp } from 'pino-http';
@@ -7,7 +7,6 @@ import { readSessionToken } from './cookies.ts';
 import type { Dependencies, Services } from './dependencies.ts';
 import { AppError, notFound } from './errors.ts';
 import type { Route } from './http.ts';
-import { describeError } from './logger.ts';
 import { requireOrigin } from './middleware/origin.ts';
 import { createRateLimits } from './rate-limits.ts';
 import { adminRoutes } from './routes/admin.ts';

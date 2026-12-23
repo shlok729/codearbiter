@@ -87,6 +87,7 @@ model User {
   submissions     Submission[]
   createdProblems Problem[]
   createdVersions ProblemVersion[]
+  rejudgeBatches  RejudgeBatch[]
 
   @@map("users")
 }
@@ -101,6 +102,7 @@ model Session {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+  @@index([expiresAt])
   @@map("sessions")
 }
 
@@ -114,6 +116,7 @@ model Problem {
   creator          User             @relation(fields: [createdBy], references: [id])
   publishedVersion ProblemVersion?  @relation("PublishedVersion", fields: [publishedVersionId], references: [id])
   versions         ProblemVersion[] @relation("ProblemVersions")
+  rejudgeBatches   RejudgeBatch[]
 
   @@index([createdAt, id])
   @@map("problems")
@@ -139,6 +142,7 @@ model ProblemVersion {
   testCases   TestCase[]
   submissions Submission[]
   judgeRuns   JudgeRun[]
+  rejudgedBy  RejudgeBatch[]
 
   @@unique([problemId, versionNumber])
   @@map("problem_versions")
@@ -178,6 +182,7 @@ model Submission {
 
   @@unique([userId, idempotencyKey])
   @@index([userId, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([problemVersionId])
   @@map("submissions")
 }
 
@@ -186,6 +191,8 @@ model JudgeRun {
   submissionId           String    @map("submission_id") @db.Uuid
   runNumber              Int       @map("run_number")
   problemVersionId       String    @map("problem_version_id") @db.Uuid
+  // Null for a submission's first run.
+  rejudgeBatchId         String?   @map("rejudge_batch_id") @db.Uuid
   status                 RunStatus @default(QUEUED)
   verdict                Verdict?
   verdictReason          String?   @map("verdict_reason")
@@ -208,10 +215,12 @@ model JudgeRun {
   submission     Submission             @relation("SubmissionRuns", fields: [submissionId], references: [id])
   currentFor     Submission?            @relation("CurrentRun")
   problemVersion ProblemVersion         @relation(fields: [problemVersionId], references: [id])
+  rejudgeBatch   RejudgeBatch?          @relation(fields: [rejudgeBatchId], references: [id])
   testResults    SubmissionTestResult[]
   outboxEvents   OutboxEvent[]
 
   @@unique([submissionId, runNumber])
+  @@index([rejudgeBatchId])
   @@map("judge_runs")
 }
 
@@ -251,4 +260,19 @@ model OutboxEvent {
 
   @@index([judgeRunId])
   @@map("outbox_events")
+}
+
+model RejudgeBatch {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  problemId       String   @map("problem_id") @db.Uuid
+  targetVersionId String   @map("target_version_id") @db.Uuid
+  requestedBy     String   @map("requested_by") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  problem       Problem        @relation(fields: [problemId], references: [id])
+  targetVersion ProblemVersion @relation(fields: [targetVersionId], references: [id])
+  requester     User           @relation(fields: [requestedBy], references: [id])
+  judgeRuns     JudgeRun[]
+
+  @@map("rejudge_batches")
 }

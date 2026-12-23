@@ -152,6 +152,38 @@ Each entry gives the decision, why it was made, what else was considered and wha
 **Why:** the runner already drives Docker this way, and it adds no dependency. Each test file gets a database cloned from a migrated template.
 **Cost:** about a hundred lines of helper code.
 
+## M3 implementation choices
+
+### D32. The publisher and reaper are one process, without Docker access
+**Why:** both only move work between PostgreSQL and Redis. Any number can run, because every step uses `SKIP LOCKED` or a guarded write.
+**Cost:** containers of dead workers can only be removed by other workers (D33).
+
+### D33. Orphans are recognised by lease token
+**Why:** containers and job directories carry their run ID and lease token. Any worker can compare them with PostgreSQL, so cleanup does not wait for the dead worker to return.
+**Alternative:** cleaning up by `WORKER_ID` only, which never finishes if that worker does not come back. It is still done at startup, because it is faster.
+**Cost:** a program can read its run ID and token from its mount paths. Neither is secret or usable from a sandbox.
+
+### D34. Shutting down gives the attempt back
+**Why:** otherwise three deployments during one long run would give IE.
+**Cost:** a run could be passed on without limit if workers restarted constantly.
+
+### D35. Heartbeats and queue counts travel through Redis
+**Why:** they are rebuildable, and the API stays free of BullMQ and of any path to the worker.
+**Cost:** `GET /admin/status` cannot show them during a Redis outage, and queue counts are up to one heartbeat (5 s) old.
+
+### D36. A submission view is read in one `REPEATABLE READ` transaction
+**Why:** with separate queries, a rejudge finishing between them could show the old verdict as final, and the event stream would end on it. Found by reasoning; not reproduced.
+**Cost:** two more round trips per view.
+
+### D37. `judge()` reports progress to an observer
+**Why:** the worker must store each transition and result as it happens. The runner keeps the only judging loop and still knows nothing about the database.
+**Alternative:** a second loop in the worker, built from `compileProgram` and `runProgram`.
+**Cost:** judging waits for each database write.
+
+### D38. BullMQ 6.9.0 without its native addon
+**Why:** it is the version checked for D4. `msgpackr-extract` would run an install script, and is an optional speed-up.
+**Cost:** slower encoding, which does not matter for jobs of three IDs.
+
 ## Not yet verified
 
 | Assumption | Checked in |
@@ -159,5 +191,5 @@ Each entry gives the decision, why it was made, what else was considered and wha
 | Timings stay stable for memory-heavy programs and on a busy host | M6 |
 | Supervisor protections work under `runsc` (tested under `runc` in M1) | M5 |
 | Memory and MLE can be measured under gVisor | M5 |
-| Current major versions of the toolchain work together (M1's and M2's do) | M4 |
+| Current major versions of the toolchain work together (those of M1 to M3 do) | M4 |
 | The CI workflow passes on GitHub (its commands pass locally) | First push |

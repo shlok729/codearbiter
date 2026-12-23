@@ -1,4 +1,4 @@
-import { createSubmission, type Database } from '@codearbiter/database';
+import { createSubmission } from '@codearbiter/database';
 import {
   CreateSubmissionRequest,
   CreateSubmissionResponse,
@@ -8,102 +8,34 @@ import {
   SubmissionList,
   SubmissionView,
   Uuid,
-  VerdictReason,
 } from '@codearbiter/shared';
 import type { Services } from '../dependencies.ts';
 import { AppError, notFound, parse } from '../errors.ts';
 import { currentUser, send, type Route } from '../http.ts';
 import { AVAILABLE_LANGUAGES } from '../languages.ts';
 import { pageArguments, toPage } from '../pagination.ts';
+import type { SessionUser } from '../services/sessions.ts';
+import { streamSubmission } from '../services/submission-stream.ts';
+import {
+  submissionEvent,
+  submissionView,
+  SUMMARY_FIELDS,
+  summarise,
+} from '../services/submission-views.ts';
 
 // JSON escaping can make each source byte several times longer on the wire.
 const BODY_LIMIT = 8 * MAX_SOURCE_BYTES;
 
-const SUMMARY_FIELDS = {
-  id: true,
-  language: true,
-  createdAt: true,
-  problemVersion: {
-    select: { title: true, problem: { select: { id: true, slug: true } } },
-  },
-  currentJudgeRun: {
-    select: {
-      id: true,
-      runNumber: true,
-      status: true,
-      verdict: true,
-      verdictReason: true,
-      maxTimeMs: true,
-      maxMemoryKb: true,
-      compileOutput: true,
-    },
-  },
-} as const;
+/** Someone else's submission is indistinguishable from a missing one. */
+const visibleTo = (user: SessionUser, id: string) => ({
+  id,
+  ...(user.role === 'ADMIN' ? {} : { userId: user.id }),
+});
 
-type SummaryRow = NonNullable<Awaited<ReturnType<typeof findSubmission>>>;
+export function submissionRoutes({ db, config, updates }: Services): Route[] {
+  // Per API process. A browser needs only one stream.
+  const openStreams = new Map<string, number>();
 
-function findSubmission(db: Database, where: { id: string; userId?: string }) {
-  return db.submission.findFirst({
-    where,
-    select: { ...SUMMARY_FIELDS, sourceCode: true },
-  });
-}
-
-function summarise(row: Omit<SummaryRow, 'sourceCode'>) {
-  const run = row.currentJudgeRun;
-  if (!run) throw new Error(`submission ${row.id} has no current run`);
-  return {
-    id: row.id,
-    problem: { ...row.problemVersion.problem, title: row.problemVersion.title },
-    language: row.language,
-    status: run.status,
-    verdict: run.verdict,
-    verdictReason: run.verdictReason === null ? null : VerdictReason.parse(run.verdictReason),
-    timeMs: run.maxTimeMs,
-    memoryKb: run.maxMemoryKb,
-    createdAt: row.createdAt.toISOString(),
-  };
-}
-
-/** The tests of one run. Program output is queried for sample tests only. */
-async function testsOf(db: Database, judgeRunId: string) {
-  const [results, excerpts] = await Promise.all([
-    db.submissionTestResult.findMany({
-      where: { judgeRunId },
-      orderBy: { testCase: { ordinal: 'asc' } },
-      select: {
-        id: true,
-        outcome: true,
-        timeMs: true,
-        memoryKb: true,
-        testCase: { select: { ordinal: true, isSample: true } },
-      },
-    }),
-    db.submissionTestResult.findMany({
-      where: { judgeRunId, testCase: { isSample: true }, stdoutExcerpt: { not: null } },
-      select: { id: true, stdoutExcerpt: true },
-    }),
-  ]);
-  const output = new Map(excerpts.map((row) => [row.id, row.stdoutExcerpt]));
-
-  return results.map(({ id, outcome, timeMs, memoryKb, testCase }) => {
-    const metrics = {
-      ordinal: testCase.ordinal,
-      outcome,
-      ...(timeMs === null ? {} : { timeMs }),
-      ...(memoryKb === null ? {} : { memoryKb }),
-    };
-    if (!testCase.isSample) return { ...metrics, sample: false as const };
-    const excerpt = output.get(id);
-    return {
-      ...metrics,
-      sample: true as const,
-      ...(excerpt ? { stdoutExcerpt: Buffer.from(excerpt).toString() } : {}),
-    };
-  });
-}
-
-export function submissionRoutes({ db }: Services): Route[] {
   return [
     {
       method: 'post',
@@ -145,31 +77,39 @@ export function submissionRoutes({ db }: Services): Route[] {
       handle: async (req, res) => {
         const id = Uuid.safeParse(req.params['id']);
         if (!id.success) throw notFound();
+        const view = await submissionView(db, visibleTo(currentUser(res), id.data));
+        if (!view) throw notFound();
+        send(res, 200, SubmissionView, view);
+      },
+    },
+    {
+      method: 'get',
+      path: '/api/v1/submissions/:id/events',
+      access: 'user',
+      handle: async (req, res) => {
+        const id = Uuid.safeParse(req.params['id']);
+        if (!id.success) throw notFound();
         const user = currentUser(res);
-        // Someone else's submission is indistinguishable from a missing one.
-        const row = await findSubmission(db, {
-          id: id.data,
-          ...(user.role === 'ADMIN' ? {} : { userId: user.id }),
-        });
-        if (!row?.currentJudgeRun) throw notFound();
-        const run = row.currentJudgeRun;
-        const [tests, newerUnfinished] = await Promise.all([
-          testsOf(db, run.id),
-          db.judgeRun.count({
-            where: {
-              submissionId: row.id,
-              runNumber: { gt: run.runNumber },
-              status: { not: 'COMPLETED' },
-            },
-          }),
-        ]);
-        send(res, 200, SubmissionView, {
-          ...summarise(row),
-          sourceCode: row.sourceCode,
-          compileOutput: run.compileOutput,
-          rejudgeInProgress: newerUnfinished > 0,
-          tests,
-        });
+        const open = openStreams.get(user.id) ?? 0;
+        if (open >= config.SSE_MAX_STREAMS_PER_USER) {
+          throw new AppError('RATE_LIMITED', 'Too many open event streams', {
+            retryAfterSeconds: 5,
+          });
+        }
+        openStreams.set(user.id, open + 1);
+        try {
+          await streamSubmission(res, {
+            read: () => submissionEvent(db, visibleTo(user, id.data)),
+            subscribe: (listener) => updates.subscribe(id.data, listener),
+            closing: updates.closing,
+            config,
+            logger: req.log,
+          });
+        } finally {
+          const left = (openStreams.get(user.id) ?? 1) - 1;
+          if (left > 0) openStreams.set(user.id, left);
+          else openStreams.delete(user.id);
+        }
       },
     },
     {

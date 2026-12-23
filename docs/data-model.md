@@ -1,6 +1,6 @@
 # Data model
 
-PostgreSQL through Prisma. Partial indexes, triggers and check constraints that Prisma cannot express are written as SQL in its migrations. IDs are UUIDs and times are `timestamptz(3)`, so that JavaScript dates and page cursors keep full precision. The schema, constraints and triggers were built and tested in M2. The claim, fencing and rejudge SQL below is still a design sketch for M3.
+PostgreSQL through Prisma. Partial indexes, triggers and check constraints that Prisma cannot express are written as SQL in its migrations. IDs are UUIDs and times are `timestamptz(3)`, so that JavaScript dates and page cursors keep full precision. The schema, constraints and triggers were built in M2. Rejudging and the operations below were added in M3; `packages/database/src` holds the exact SQL.
 
 ## Relationships
 
@@ -34,7 +34,7 @@ rejudge_batches 1-n judge_runs
 `id`, `username` (unique, case-insensitive), `email` (unique, case-insensitive), `password_hash`, `role`, `created_at`
 
 ### sessions
-`id`, `user_id`, `token_hash` (unique), `created_at`, `expires_at`
+`id`, `user_id`, `token_hash` (unique), `created_at`, `expires_at` (indexed, for pruning)
 
 ### problems
 `id`, `slug` (unique), `published_version_id` (nullable), `created_by`, `created_at`
@@ -60,7 +60,7 @@ A null `published_version_id` means the problem is not visible to users. Unpubli
 - Unique `(user_id, idempotency_key)`.
 - `request_hash` detects a key reused with different content.
 - `problem_version_id` never changes, even after a rejudge.
-- Index `(user_id, created_at DESC)`.
+- Indexes `(user_id, created_at DESC)` and `(problem_version_id)`, for rejudging.
 
 ### judge_runs
 
@@ -71,7 +71,7 @@ A null `published_version_id` means the problem is not visible to users. Unpubli
 | `rejudge_batch_id` | Null for the first run |
 | `status`, `verdict`, `verdict_reason` | State and result |
 | `attempt`, `max_attempts` | Infrastructure attempts used and allowed |
-| `locked_by`, `processing_lease_until` | Current lease |
+| `locked_by`, `processing_lease_until` | Current lease. `locked_by` stays on a completed run, as a record of who judged it |
 | `lease_token` | `bigint`, only ever increases |
 | `effective_time_limit_ms`, `effective_memory_limit_mb` | Limits after language adjustment, saved for auditing |
 | `max_time_ms`, `max_memory_kb` | Highest values among executed tests |
@@ -83,7 +83,7 @@ A null `published_version_id` means the problem is not visible to users. Unpubli
 CHECK ((status = 'COMPLETED') = (verdict IS NOT NULL))
 ```
 
-Indexes: `(processing_lease_until)` where status is `COMPILING` or `JUDGING`, and `(created_at)` where status is `QUEUED`.
+Indexes: `(processing_lease_until)` where status is `COMPILING` or `JUDGING`, `(created_at)` where status is `QUEUED`, and `(rejudge_batch_id)`.
 
 ### submission_test_results
 `id`, `judge_run_id`, `test_case_id`, `outcome`, `time_ms`, `memory_kb`, `stdout_excerpt`, `created_at`
@@ -96,14 +96,14 @@ Indexes: `(processing_lease_until)` where status is `COMPILING` or `JUDGING`, an
 `id`, `judge_run_id`, `event_type`, `payload`, `priority`, `status`, `attempts`, `next_attempt_at`, `locked_at`, `last_error`, `created_at`, `published_at`
 
 - Index `(priority, next_attempt_at)` where status is not `PUBLISHED`.
-- Live submissions have priority over rejudges. They use `priority = 1`, and lower goes first.
-- There is no terminal failure state, since dropping an event would strand its run. Repeated failures raise an alert.
-- `PUBLISHED` rows are pruned after a retention period.
+- Live submissions have priority over rejudges. They use `priority = 1` and rejudges use 10; lower goes first.
+- There is no terminal failure state, since dropping an event would strand its run. `attempts` and `last_error` show repeated failures.
+- `PUBLISHED` rows of completed runs are pruned after 7 days (`OUTBOX_RETENTION_HOURS`).
 
 ### rejudge_batches
 `id`, `problem_id`, `target_version_id`, `requested_by`, `created_at`
 
-This table and `judge_runs.rejudge_batch_id` are added in M3, with rejudging.
+Progress is not stored. It is counted from the batch's runs.
 
 ## Immutability
 
@@ -121,8 +121,7 @@ A trigger on `problem_versions` and `test_cases` rejects updates and deletes whe
 **Claim outbox events**
 
 ```sql
-UPDATE outbox_events SET status = 'PUBLISHING', locked_at = now(), attempts = attempts + 1
-WHERE id IN (
+WITH due AS MATERIALIZED (
   SELECT id FROM outbox_events
   WHERE (status = 'PENDING' AND next_attempt_at <= now())
      OR (status = 'PUBLISHING' AND locked_at < now() - $1::interval)
@@ -130,10 +129,13 @@ WHERE id IN (
   LIMIT $2
   FOR UPDATE SKIP LOCKED
 )
-RETURNING *;
+UPDATE outbox_events e
+SET status = 'PUBLISHING', locked_at = now(), attempts = e.attempts + 1
+FROM due WHERE e.id = due.id
+RETURNING e.*;
 ```
 
-The Redis call happens after this commits, so no transaction is held open across the network. A stale `PUBLISHING` row is claimed again.
+The Redis call happens after this commits, so no transaction is held open across the network. A stale `PUBLISHING` row is claimed again. `attempts` identifies the claim, so a publisher that lost it changes nothing.
 
 **Claim a run**
 
@@ -153,35 +155,39 @@ No row means another worker owns the run or it is finished. The same transaction
 
 ```sql
 WITH owned AS (
-  SELECT id FROM judge_runs
+  SELECT id, problem_version_id FROM judge_runs
   WHERE id = $1 AND lease_token = $2 AND status = 'JUDGING'
   FOR UPDATE
+), stored AS (
+  INSERT INTO submission_test_results (judge_run_id, test_case_id, outcome, time_ms, memory_kb, stdout_excerpt)
+  SELECT owned.id, t.id, $4, $5, $6, CASE WHEN t.is_sample THEN $7 END
+  FROM owned JOIN test_cases t ON t.id = $3 AND t.problem_version_id = owned.problem_version_id
+  ON CONFLICT (judge_run_id, test_case_id) DO NOTHING
 )
-INSERT INTO submission_test_results (id, judge_run_id, test_case_id, outcome, time_ms, memory_kb)
-SELECT $3, owned.id, $4, $5, $6, $7 FROM owned
-ON CONFLICT (judge_run_id, test_case_id) DO NOTHING;
+SELECT EXISTS (SELECT 1 FROM owned) AS owned;
 ```
 
-Heartbeats, status changes and completion use the same `lease_token` condition. Zero rows from a heartbeat or status change means the worker has lost ownership and must abort.
+Heartbeats, status changes and completion use the same `lease_token` condition. Zero rows, or `owned = false`, means the worker has lost ownership and must abort. The database itself drops output of hidden tests.
 
 **Complete a run** (one fenced transaction): set `COMPLETED` and the verdict, clear the lease, insert `SKIPPED` rows, then update the current run:
 
 ```sql
 UPDATE submissions s SET current_judge_run_id = n.id
 FROM judge_runs n
-LEFT JOIN submissions s2 ON s2.id = n.submission_id
-LEFT JOIN judge_runs c ON c.id = s2.current_judge_run_id
 WHERE n.id = $1 AND s.id = n.submission_id
-  AND (c.id IS NULL OR n.run_number > c.run_number)
-  AND (n.verdict <> 'IE' OR c.id IS NULL OR c.verdict = 'IE');
+  AND NOT EXISTS (
+    SELECT 1 FROM judge_runs c
+    WHERE c.id = s.current_judge_run_id
+      AND (c.run_number >= n.run_number
+           OR (n.verdict = 'IE' AND c.verdict IS DISTINCT FROM 'IE')));
 ```
 
-An older run cannot replace a newer one, and an IE cannot replace a real verdict. The submission row is locked first so concurrent rejudges finish one at a time.
+An older run cannot replace a newer one, and an IE cannot replace a real verdict. The submission row is locked first, by its own statement, so concurrent rejudges finish one at a time and see each other. AC is refused if any test has no result.
 
-**Retry** (one fenced transaction): set `QUEUED`, clear the lease, and insert an outbox event with a delayed `next_attempt_at`.
+**Retry** (one fenced transaction): delete partial results, set `QUEUED`, clear the lease, increment `lease_token`, and insert an outbox event with a delayed `next_attempt_at`. If no attempts remain, complete as IE instead. A worker that shuts down does the same without a delay and gives the attempt back.
 
-**Reap:** the same as a retry, but the condition is an expired lease, and it also increments `lease_token` so the old worker is fenced off immediately. If no attempts remain, the run completes as IE.
+**Reap:** the same as a retry, but the condition is an expired lease. The new `lease_token` shuts the old worker out at once.
 
-**Rejudge** (one transaction): insert a batch, then a run and an outbox event for each matching submission.
+**Rejudge** (one transaction): lock the problem, insert a batch, then a run and an outbox event for every submission to any version of the problem. Submissions with an unfinished run against the target version are skipped.
 
 All lease comparisons use the database clock, so clock differences between hosts do not matter.

@@ -27,17 +27,23 @@ export type SupervisorReport = z.infer<typeof MeasuredReport>;
 
 export type ParsedReport = { ok: true; report: SupervisorReport } | { ok: false; error: string };
 
+/**
+ * For error messages, which are logged. A report that was cut short can end in
+ * the program's stderr, and a program can print its hidden input there.
+ */
+const excerpt = (text: string) => (text.split('"stderrBase64"')[0] ?? '').slice(0, 300).trim();
+
 /** Accepts exactly one JSON line and nothing else. */
 export function parseReport(text: string): ParsedReport {
   if (!text.endsWith('\n') || text.indexOf('\n') !== text.length - 1) {
     // Docker's own errors arrive here too, so keep the start of the text.
-    return { ok: false, error: `no supervisor report: ${text.slice(0, 300).trim() || '(empty)'}` };
+    return { ok: false, error: `no supervisor report: ${excerpt(text) || '(empty)'}` };
   }
   let value: unknown;
   try {
     value = JSON.parse(text);
   } catch {
-    return { ok: false, error: `no supervisor report: ${text.slice(0, 300).trim()}` };
+    return { ok: false, error: `no supervisor report: ${excerpt(text)}` };
   }
   const parsed = z.union([MeasuredReport, FaultReport]).safeParse(value);
   if (!parsed.success) return { ok: false, error: 'malformed supervisor report' };

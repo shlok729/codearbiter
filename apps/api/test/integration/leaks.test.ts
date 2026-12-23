@@ -51,6 +51,7 @@ let submissionId: string;
 let draftId: string;
 let draftTestId: string;
 let freshTestId: string;
+let batchId: string;
 
 beforeAll(async () => {
   api = await startApi();
@@ -82,6 +83,11 @@ beforeAll(async () => {
     });
   }
 
+  const batch = await api.db.rejudgeBatch.create({
+    data: { problemId: problem.id, targetVersionId: problem.versionId, requestedBy: admin.userId },
+  });
+  batchId = batch.id;
+
   const draft = await admin.post(`/api/v1/admin/problems/${problem.id}/versions`);
   draftId = draft.body.id;
   draftTestId = draft.body.testCases[1].id;
@@ -100,6 +106,11 @@ const cases: Case[] = [
   { route: 'get /api/v1/problems', path: () => '/api/v1/problems' },
   { route: 'get /api/v1/problems/:slug', path: () => `/api/v1/problems/${problem.slug}` },
   { route: 'get /api/v1/submissions/:id', path: () => `/api/v1/submissions/${submissionId}` },
+  // The run is finished, so the stream ends by itself.
+  {
+    route: 'get /api/v1/submissions/:id/events',
+    path: () => `/api/v1/submissions/${submissionId}/events`,
+  },
   { route: 'get /api/v1/me/submissions', path: () => '/api/v1/me/submissions' },
   { route: 'get /api/v1/admin/problems', path: () => '/api/v1/admin/problems' },
   { route: 'get /api/v1/admin/problems/:id', path: () => `/api/v1/admin/problems/${problem.id}` },
@@ -108,6 +119,8 @@ const cases: Case[] = [
     path: () => `/api/v1/admin/versions/${problem.versionId}`,
   },
   { route: 'get /api/v1/admin/versions/:id', path: () => `/api/v1/admin/versions/${draftId}` },
+  { route: 'get /api/v1/admin/rejudges/:id', path: () => `/api/v1/admin/rejudges/${batchId}` },
+  { route: 'get /api/v1/admin/status', path: () => '/api/v1/admin/status' },
   {
     route: 'post /api/v1/submissions',
     path: () => '/api/v1/submissions',
@@ -174,6 +187,10 @@ const cases: Case[] = [
   {
     route: 'post /api/v1/admin/problems/:id/versions',
     path: () => `/api/v1/admin/problems/${problem.id}/versions`,
+  },
+  {
+    route: 'post /api/v1/admin/problems/:id/rejudge',
+    path: () => `/api/v1/admin/problems/${problem.id}/rejudge`,
   },
   {
     route: 'post /api/v1/admin/problems/:id/unpublish',

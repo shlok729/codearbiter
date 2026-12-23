@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { routes } from '../../src/app.ts';
-import { describeError } from '../../src/logger.ts';
+import { describeError } from '@codearbiter/database';
 import { PASSWORD, signUp, startApi, type Api } from '../support/api.ts';
 
 let api: Api;

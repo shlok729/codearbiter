@@ -41,6 +41,14 @@ describe('parseReport', () => {
     expect(parseReport(text).ok).toBe(false);
   });
 
+  it('does not quote program output from a report that was cut short', () => {
+    const text = line({ ...report, stderrBase64: 'c2VjcmV0' }).slice(0, -3);
+    const parsed = parseReport(text);
+    if (parsed.ok) throw new Error('accepted');
+    expect(parsed.error).toContain('"exitCode":0');
+    expect(parsed.error).not.toContain('c2Vj');
+  });
+
   it('passes on a fault reported by the supervisor', () => {
     expect(parseReport(line({ v: 1, error: 'fork (errno 11)' }))).toEqual({
       ok: false,

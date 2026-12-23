@@ -65,7 +65,7 @@ export async function waitUntilReady(id: string, command: string[]): Promise<voi
   }
 }
 
-function freePort(): Promise<number> {
+export function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const server = createServer();
     server.once('error', reject);
@@ -79,9 +79,26 @@ function freePort(): Promise<number> {
   });
 }
 
+export interface TestRedis extends Container {
+  url: string;
+}
+
+export async function startRedis(): Promise<TestRedis> {
+  const password = randomBytes(12).toString('hex');
+  const container = await startContainer({
+    image: 'redis:8.12-alpine',
+    containerPort: 6379,
+    command: ['redis-server', '--requirepass', password, '--maxmemory-policy', 'noeviction'],
+    ready: ['sh', '-c', `REDISCLI_AUTH=${password} redis-cli ping | grep -q PONG`],
+  });
+  return { ...container, url: `redis://:${password}@127.0.0.1:${container.port}` };
+}
+
 export interface TestPostgres extends Container {
   password: string;
   url(database: string): string;
+  /** A new, migrated, empty database. Returns its URL. */
+  createDatabase(): string;
 }
 
 export const PG_READY = ['pg_isready', '-h', '127.0.0.1', '-U', 'postgres'];
@@ -113,12 +130,18 @@ export async function startPostgres(): Promise<TestPostgres> {
 }
 
 function describePostgres(container: Container, password: string): TestPostgres {
-  return {
+  const postgres: TestPostgres = {
     ...container,
     password,
     url: (database) =>
       `postgresql://postgres:${password}@127.0.0.1:${container.port}/${database}`,
+    createDatabase: () => {
+      const name = `test_${randomBytes(8).toString('hex')}`;
+      psql(container.id, `CREATE DATABASE ${name} TEMPLATE ${TEMPLATE}`);
+      return postgres.url(name);
+    },
   };
+  return postgres;
 }
 
 export function psql(containerId: string, sql: string): string {
@@ -146,12 +169,11 @@ export async function setup(): Promise<() => Promise<void>> {
   return () => postgres.stop();
 }
 
-/** A new, migrated, empty database for one test file. */
+/** Like `createDatabase`, on the server that the global setup started. */
 export function createTestDatabase(): string {
   const shared = process.env[SHARED];
   if (!shared) throw new Error('the global setup did not run');
   const [id, port, password] = JSON.parse(shared) as [string, number, string];
-  const name = `test_${randomBytes(8).toString('hex')}`;
-  psql(id, `CREATE DATABASE ${name} TEMPLATE ${TEMPLATE}`);
-  return `postgresql://postgres:${password}@127.0.0.1:${port}/${name}`;
+  const stop = () => Promise.reject(new Error('only the global setup may stop this server'));
+  return describePostgres({ id, port, stop }, password).createDatabase();
 }

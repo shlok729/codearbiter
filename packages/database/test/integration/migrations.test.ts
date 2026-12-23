@@ -27,6 +27,7 @@ describe('migrations', () => {
       'outbox_events',
       'problem_versions',
       'problems',
+      'rejudge_batches',
       'sessions',
       'submission_test_results',
       'submissions',
@@ -42,6 +43,7 @@ describe('migrations', () => {
     expect(indexes.map((row) => row.name)).toEqual([
       'judge_runs_active_lease_idx',
       'judge_runs_queued_idx',
+      'outbox_events_published_at_idx',
       'outbox_events_unpublished_idx',
       'problem_versions_one_draft_key',
     ]);

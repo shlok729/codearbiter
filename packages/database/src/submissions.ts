@@ -1,10 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Language, RunStatus } from '@codearbiter/shared';
 import type { Database } from './client.ts';
-
-export const DISPATCH_EVENT = 'judge_run.dispatch';
-/** Lower numbers are published first. Rejudges will use a higher one. */
-export const LIVE_PRIORITY = 1;
+import { DISPATCH_EVENT, LIVE_PRIORITY } from './outbox.ts';
 
 export interface NewSubmission {
   userId: string;

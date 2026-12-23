@@ -2,7 +2,7 @@ import { Redis } from 'ioredis';
 import type { Logger } from 'pino';
 
 /**
- * Redis only holds rate-limit counters here. Commands fail at once while it is
+ * Redis holds rate-limit counters, hints and heartbeats. Commands fail at once while it is
  * down, instead of queueing, so no request waits for it.
  */
 export function createRedis(url: string, logger: Logger): Redis {
