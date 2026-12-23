@@ -90,19 +90,46 @@ Each entry gives the decision, why it was made, what else was considered and wha
 ### D18. A new container for every test
 **The simpler option:** one container per submission, with a new process per test.
 **Decision:** keep the specified isolation, which stops one test affecting another.
-**Cost:** start-up time per test, measured in M1. If it dominates, consider pre-created containers before weakening isolation.
+**Cost:** start-up time per test. M1 measured about 365 ms on the development laptop on battery (`debugging-log.md`), so it does dominate for small programs: 50 tests would spend about 18 s on containers. Pre-created containers are recorded in the roadmap as the first option.
 
 ### D19. SSE
 **The simpler option:** poll the submission every second or two.
 **Decision:** keep SSE as specified, but treat Redis messages only as hints. Polling remains an easy fallback.
 **Cost:** long-lived connections and proxy configuration.
 
+## M1 implementation choices
+
+### D20. TypeScript runs directly, without a build step
+**Why:** Node 22.18 and later strip types natively, so packages export their `.ts` sources. There is no output to keep in sync.
+**Cost:** only erasable syntax (no `enum` or parameter properties), which `erasableSyntaxOnly` enforces. The web app in M4 will need to transpile workspace packages.
+
+### D21. The runner uses the Docker CLI: create, start, then remove
+**Why:** no dependency, and separate steps make cleanup reliable. The container's name is known before anything can be interrupted, and Docker's errors cannot be mixed up with the program's.
+**Alternatives:** the Engine API, which saves process start-ups but needs stream handling code; `docker run --rm`, which removes the container before its OOM flag can be read.
+**Cost:** three CLI processes per container.
+
+### D22. C++ programs are linked statically
+**Why:** dynamic loading took about 1.4 ms of CPU time that would count as the program's own. The memory difference was within noise.
+**Cost:** artifacts of about 1.8 MB instead of 14 KB.
+
+### D23. Report `memory.peak` unchanged
+**Why:** M1 measured a floor of about 5 MiB and an overhead of about 2 MiB, both varying between runs. Subtracting an estimate would replace a true upper bound with a guess.
+**Alternative:** `memory.current` sampling, which misses short peaks.
+**Cost:** small programs all show about 5 MiB.
+
+### D24. The seccomp profile protects the supervisor's scheduling and limits
+**Why:** the program shares the supervisor's uid and could otherwise starve it of CPU time (`debugging-log.md`). Docker's default profile (moby/profiles `9ee3204`) is unchanged except that `prlimit64`, `setpriority` and four `sched_set*` calls work only on the calling process.
+**Cost:** calls that name another thread by ID, such as `pthread_setaffinity_np`, fail with `EPERM`. Ordinary solutions do not need them.
+
+### D25. TypeScript 6.0
+**Why:** on 2026-12-23 npm's `latest` was 7.1.2, but typescript-eslint 8.77.0 supports only versions below 6.1.
+**Cost:** upgrade once typescript-eslint supports 7.
+
 ## Not yet verified
 
 | Assumption | Checked in |
 |---|---|
-| Container start-up adds little to `memory.peak` | M1 |
-| Pinning to one core type gives stable timings | M1 |
-| Supervisor protections work as designed | M1 (`runc`), M5 (`runsc`) |
+| Timings stay stable for memory-heavy programs and on a busy host | M6 |
+| Supervisor protections work under `runsc` (tested under `runc` in M1) | M5 |
 | Memory and MLE can be measured under gVisor | M5 |
-| Current major versions of the toolchain work together | M1, M2, M4 |
+| Current major versions of the toolchain work together (M1's do) | M2, M4 |

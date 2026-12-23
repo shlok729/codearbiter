@@ -1,0 +1,21 @@
+{
+  "name": "@codearbiter/runner",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "bin": {
+    "arbiter-runner": "./src/cli.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "test:unit": "vitest run --dir test/unit",
+    "test:integration": "vitest run --config vitest.docker.config.ts --dir test/integration",
+    "test:security": "vitest run --config vitest.docker.config.ts --dir test/security"
+  },
+  "dependencies": {
+    "@codearbiter/judge-core": "workspace:*",
+    "@codearbiter/shared": "workspace:*",
+    "zod": "4.6.7"
+  }
+}

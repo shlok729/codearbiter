@@ -7,9 +7,11 @@
 - `pnpm typecheck`, `pnpm lint` and all earlier test suites must also pass.
 - The user reviews and approves before the next milestone starts.
 
-The commands below do not exist yet. Each is created in the milestone that first lists it.
+Each command is created in the milestone that first lists it. M1's exist; later ones do not yet.
 
 ## M1: C++20 execution engine
+
+**Status:** implemented, awaiting the user's review.
 
 **Scope:** pnpm workspace and tooling, `packages/shared`, `packages/judge-core`, `packages/runner`, the supervisor, the C++ sandbox image and the `arbiter-runner` CLI. No database, queue, API or UI.
 
@@ -34,6 +36,8 @@ pnpm test:unit
 pnpm --filter @codearbiter/runner test:integration
 pnpm --filter @codearbiter/runner test:security
 ```
+
+The Docker suites build the sandbox image first. Set `JUDGE_CPUSET` to pin sandboxes to one core type.
 
 ## M2: Data and API
 
@@ -69,6 +73,7 @@ Tests use real PostgreSQL and Redis in containers.
 7. Rejudging creates a new run, keeps the old verdict visible until it finishes, and never lets an older run win.
 8. SSE delivers the final state even when Redis hints are lost.
 9. A large rejudge does not block new submissions.
+10. A worker removes containers and job directories left by an earlier worker that was killed with `SIGKILL`. M1 showed that the supervisor still stops such a container on time, but nothing removes it.
 
 ```
 pnpm --filter @codearbiter/judge-worker test:integration
@@ -133,6 +138,10 @@ pnpm test:smoke
 ```
 
 Buying a VPS, configuring a domain and opening registration are the user's actions.
+
+## Ideas outside the current scope
+
+- **Pre-created containers.** M1 measured about 365 ms of container overhead per test. Creating the next container while the current one runs could hide part of it without reusing any container. Measure again on the production host first.
 
 ## Requirement coverage
 
