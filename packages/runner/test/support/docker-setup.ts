@@ -7,7 +7,7 @@ const ROOT = fileURLToPath(new URL('../../../..', import.meta.url));
 
 /** Builds the real image, so the tests always cover the current supervisor. */
 export function setup(): void {
-  execFileSync('pnpm', ['--silent', 'sandbox:build', '--quiet'], { cwd: ROOT, stdio: 'inherit' });
+  execFileSync('pnpm', ['--silent', 'sandbox:build'], { cwd: ROOT, stdio: 'inherit' });
 }
 
 /** Fails the run if any test left a container or a job directory behind. */

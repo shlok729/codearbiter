@@ -33,12 +33,27 @@ describe('loadConfig', () => {
   it('uses defaults for unset and empty variables', () => {
     const config = loadConfig({ JUDGE_CPUSET: '' });
     expect(config.cpuset).toBeUndefined();
-    expect(config.images.CPP20).toBe('codearbiter/sandbox-cpp:dev');
+    expect(config.runtime).toBe('runc');
+    expect(config.images).toEqual({
+      CPP20: 'codearbiter/sandbox-cpp:dev',
+      JAVA: 'codearbiter/sandbox-java:dev',
+      PYTHON: 'codearbiter/sandbox-python:dev',
+    });
+  });
+
+  it('accepts only runsc in production', () => {
+    const config = loadConfig({ NODE_ENV: 'production', SANDBOX_RUNTIME: 'runsc' });
+    expect(config.runtime).toBe('runsc');
   });
 
   it.each([
     { JUDGE_CPUSET: '0-3 --privileged' },
     { JUDGE_JOB_ROOT: 'relative/path' },
+    { SANDBOX_RUNTIME: 'runcc' },
+    { SANDBOX_RUNTIME: 'runsc --privileged' },
+    { NODE_ENV: 'production' },
+    { NODE_ENV: 'production', SANDBOX_RUNTIME: '' },
+    { NODE_ENV: 'production', SANDBOX_RUNTIME: 'runc' },
     { JUDGE_JOB_ROOT: '/tmp/a,readonly=false' },
   ])('rejects %j', (env) => {
     expect(() => loadConfig(env)).toThrow('Invalid runner configuration');

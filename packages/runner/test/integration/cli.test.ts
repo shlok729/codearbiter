@@ -21,16 +21,21 @@ beforeAll(async () => {
     join(directory, 'sum.cpp'),
     '#include <iostream>\nint main(){int a,b; std::cin>>a>>b; std::cout<<a+b;}',
   );
+  await writeFile(
+    join(directory, 'Sum.java'),
+    'import java.util.*; public class Main { public static void main(String[] a) { var in = new Scanner(System.in); System.out.println(in.nextInt() + in.nextInt()); } }',
+  );
+  await writeFile(join(directory, 'sum.py'), 'print(sum(map(int, input().split())))');
   await writeFile(join(directory, 'sleep.cpp'), '#include <unistd.h>\nint main(){pause();}');
 });
 afterAll(async () => {
   await rm(directory, { recursive: true });
 });
 
-function start(source: string, extra: string[], env: Record<string, string>) {
+function start(source: string, extra: string[], env: Record<string, string>, language = 'cpp20') {
   const child = spawn(
     CLI,
-    ['run', '--language', 'cpp20', '--source', join(directory, source)]
+    ['run', '--language', language, '--source', join(directory, source)]
       .concat(['--tests', join(directory, 'tests')])
       .concat(extra),
     { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] },
@@ -52,6 +57,21 @@ describe('arbiter-runner', () => {
     const { code, stdout } = await start('sum.cpp', ['--json'], {}).done;
     expect(code).toBe(0);
     expect(JudgeResult.parse(JSON.parse(stdout))).toMatchObject({ verdict: 'AC' });
+  });
+
+  it.each([
+    ['java', 'Sum.java'],
+    ['python', 'sum.py'],
+  ])('judges %s', async (language, source) => {
+    const { code, stdout } = await start(source, ['--json'], {}, language).done;
+    expect(code).toBe(0);
+    expect(JudgeResult.parse(JSON.parse(stdout))).toMatchObject({ verdict: 'AC' });
+  });
+
+  it('exits with 2 on an unknown runtime', async () => {
+    const { code, stderr } = await start('sum.cpp', [], { SANDBOX_RUNTIME: 'gvisor' }).done;
+    expect(code).toBe(2);
+    expect(stderr).toContain('SANDBOX_RUNTIME');
   });
 
   it('reports IE and exits with 1 when the image is missing', async () => {

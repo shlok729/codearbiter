@@ -10,6 +10,8 @@ export interface ExecutionReport {
   oomKills: number;
   cpuLimitExceeded: boolean;
   wallLimitExceeded: boolean;
+  /** Set where the supervisor, not the kernel, enforces the memory limit. */
+  memoryLimitExceeded: boolean;
   outputLimitExceeded: boolean;
   artifactLimitExceeded: boolean;
 }
@@ -20,6 +22,8 @@ export interface Execution {
   report: ExecutionReport | null;
   /** Docker's own OOM flag, used when the supervisor itself was killed. */
   dockerOomKilled: boolean;
+  /** The language's own heap limit ended the program, as in Java. */
+  heapExhausted?: boolean;
 }
 
 export type RunClassification =
@@ -31,14 +35,20 @@ export type RunClassification =
  * Applies the ordered rules in docs/execution-security.md. `FINISHED` means the
  * program ended normally and its output still has to be compared.
  */
-export function classifyRun({ report, dockerOomKilled }: Execution): RunClassification {
+export function classifyRun({
+  report,
+  dockerOomKilled,
+  heapExhausted = false,
+}: Execution): RunClassification {
   if (!report) {
     return dockerOomKilled
       ? { kind: 'FAILED', outcome: 'MLE', reason: null }
       : { kind: 'INFRASTRUCTURE_ERROR' };
   }
   if (report.outputLimitExceeded) return { kind: 'FAILED', outcome: 'RE', reason: 'OUTPUT_LIMIT' };
-  if (report.oomKills > 0 || dockerOomKilled) return { kind: 'FAILED', outcome: 'MLE', reason: null };
+  if (report.oomKills > 0 || report.memoryLimitExceeded || dockerOomKilled || heapExhausted) {
+    return { kind: 'FAILED', outcome: 'MLE', reason: null };
+  }
   if (report.cpuLimitExceeded || report.wallLimitExceeded) {
     return { kind: 'FAILED', outcome: 'TLE', reason: null };
   }
@@ -67,6 +77,7 @@ export function classifyCompile(
   }
   const limited =
     report.oomKills > 0 ||
+    report.memoryLimitExceeded ||
     dockerOomKilled ||
     report.cpuLimitExceeded ||
     report.wallLimitExceeded ||

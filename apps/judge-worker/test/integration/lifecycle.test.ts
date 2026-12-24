@@ -70,6 +70,41 @@ describe('a large rejudge', () => {
   });
 });
 
+describe('starting a worker', () => {
+  it('is refused in production without gVisor', async () => {
+    for (const SANDBOX_RUNTIME of ['', 'runc']) {
+      await expect(stack.worker('open', { NODE_ENV: 'production', SANDBOX_RUNTIME })).rejects.toThrow(
+        'must be runsc when NODE_ENV is production',
+      );
+    }
+    await expect(stack.worker('typo', { SANDBOX_RUNTIME: 'gvisor' })).rejects.toThrow(
+      'Invalid runner configuration',
+    );
+  });
+
+  it('is refused in production when an image is missing', async () => {
+    const env = { NODE_ENV: 'production', SANDBOX_RUNTIME: 'runsc' };
+    await expect(
+      stack.worker('bare', { ...env, SANDBOX_IMAGE_JAVA: 'codearbiter/does-not-exist:none' }),
+    ).rejects.toThrow('no sandbox image for JAVA');
+  });
+
+  it('is refused when a sandbox does not work', async () => {
+    // An image without a supervisor.
+    await expect(
+      stack.worker('broken', { SANDBOX_IMAGE_PYTHON: 'postgres:18-alpine' }),
+    ).rejects.toThrow('PYTHON sandbox');
+  });
+
+  it('succeeds in production with gVisor, and records it', async () => {
+    const worker = await stack.worker('safe', { NODE_ENV: 'production', SANDBOX_RUNTIME: 'runsc' });
+    const { id } = await stack.problem(user, sums(1));
+    const { judgeRunId } = await user.submit(id, SUM);
+    expect(await stack.finished(judgeRunId)).toMatchObject({ verdict: 'AC', sandboxRuntime: 'runsc' });
+    await worker.stop();
+  });
+});
+
 describe('health', () => {
   it('is served on the configured port', async () => {
     const [workerPort, publisherPort] = [await freePort(), await freePort()];

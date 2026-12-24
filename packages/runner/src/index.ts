@@ -1,16 +1,19 @@
 export { loadConfig, type RunnerConfig } from './config.ts';
 export {
-  defaultRuntime,
   findImageId,
   listJudgeContainers,
   listManagedContainers,
   removeContainer,
+  requireRuntime,
 } from './docker.ts';
 export { InfrastructureError } from './errors.ts';
+export { effectiveLimits } from './languages.ts';
+export { SandboxRuntime } from './runtime.ts';
 export {
   compileProgram,
   judge,
   listJobDirectories,
+  probeSandbox,
   runProgram,
   withJob,
   type CompileResult,

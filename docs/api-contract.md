@@ -75,7 +75,7 @@ Response `202 Accepted`:
 - A replay returns the first run's current status. It works even if the problem has since been unpublished.
 - Source is limited to 64 KiB.
 - Repeating a key with the same body returns the original submission with 202 and `Idempotent-Replay: true`. A different body returns 422.
-- `JAVA` and `PYTHON` return `LANGUAGE_NOT_AVAILABLE` until M5.
+- `CPP20`, `JAVA` and `PYTHON` are available. A known language that is switched off returns 422 `LANGUAGE_NOT_AVAILABLE`.
 
 ### `GET /me/submissions`
 

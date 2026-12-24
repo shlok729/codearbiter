@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 import { judge, loadConfig, runProgram, withJob, compileProgram } from '../../src/index.ts';
-import { execute, LIMITS, newJob, submission } from '../support/sandbox.ts';
+import { execute, GVISOR, LIMITS, newJob, submission } from '../support/sandbox.ts';
 
 const PRELUDE = `
   #include <arpa/inet.h>
@@ -192,9 +192,12 @@ describe('container settings', () => {
         Privileged: false,
         CapAdd: null,
         CapDrop: ['ALL'],
-        Memory: 128 * 1024 * 1024,
-        MemorySwap: 128 * 1024 * 1024,
-        PidsLimit: 64,
+        Runtime: GVISOR ? 'runsc' : 'runc',
+        // Under gVisor these are the backstop around the sandbox's own limits. Equal
+        // memory values mean no swap.
+        Memory: (GVISOR ? 192 : 128) * 1024 * 1024,
+        MemorySwap: (GVISOR ? 192 : 128) * 1024 * 1024,
+        PidsLimit: GVISOR ? 512 : 64,
         NanoCpus: 1_000_000_000,
         IpcMode: 'none',
         LogConfig: { Type: 'none' },

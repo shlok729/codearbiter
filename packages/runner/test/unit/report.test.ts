@@ -4,6 +4,7 @@ import { parseReport } from '../../src/report.ts';
 const report = {
   v: 1,
   error: null,
+  gvisor: false,
   exitCode: 0,
   signal: null,
   cpuTimeUs: 1,
@@ -12,6 +13,7 @@ const report = {
   oomKills: 0,
   cpuLimitExceeded: false,
   wallLimitExceeded: false,
+  memoryLimitExceeded: false,
   outputLimitExceeded: false,
   artifactLimitExceeded: false,
   stdoutBytes: 0,

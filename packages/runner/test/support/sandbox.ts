@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { ProblemLimits } from '@codearbiter/shared';
+import type { Language, ProblemLimits } from '@codearbiter/shared';
 import {
   compileProgram,
   loadConfig,
@@ -12,19 +12,23 @@ import {
 
 export const LIMITS: ProblemLimits = { timeLimitMs: 1000, memoryLimitMb: 128 };
 
-export const newJob = (): JobRequest => ({
+/** Whether these suites run on gVisor (SANDBOX_RUNTIME=runsc). */
+export const GVISOR = loadConfig().runtime === 'runsc';
+
+export const newJob = (language: Language = 'CPP20'): JobRequest => ({
   judgeRunId: randomUUID(),
   leaseToken: '1',
-  language: 'CPP20',
+  language,
 });
 
 export function submission(
   source: string,
   tests: [input: string, expected: string][],
   limits: Partial<ProblemLimits> = {},
+  language: Language = 'CPP20',
 ): JudgeRequest {
   return {
-    ...newJob(),
+    ...newJob(language),
     source: Buffer.from(source),
     limits: { ...LIMITS, ...limits },
     tests: tests.map(([input, expected]) => ({
@@ -34,8 +38,8 @@ export function submission(
   };
 }
 
-export function compileOnly(source: string): Promise<CompileResult> {
-  return withJob(newJob(), loadConfig(), undefined, (job) =>
+export function compileOnly(source: string, language?: Language): Promise<CompileResult> {
+  return withJob(newJob(language), loadConfig(), undefined, (job) =>
     compileProgram(job, Buffer.from(source)),
   );
 }
@@ -43,9 +47,13 @@ export function compileOnly(source: string): Promise<CompileResult> {
 /** Compiles and runs one program in real containers and returns everything measured. */
 export function execute(
   source: string,
-  { input = '', ...limits }: Partial<ProblemLimits> & { input?: string } = {},
+  {
+    input = '',
+    language,
+    ...limits
+  }: Partial<ProblemLimits> & { input?: string; language?: Language } = {},
 ) {
-  return withJob(newJob(), loadConfig(), undefined, async (job) => {
+  return withJob(newJob(language), loadConfig(), undefined, async (job) => {
     const compiled = await compileProgram(job, Buffer.from(source));
     if (!compiled.ok) throw new Error(`Test program did not compile:\n${compiled.diagnostics}`);
     const result = await runProgram(job, Buffer.from(input), { ...LIMITS, ...limits });

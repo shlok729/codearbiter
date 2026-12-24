@@ -2,8 +2,13 @@
 // each with its own WORKER_ID.
 import { mkdir } from 'node:fs/promises';
 import { createDatabase } from '@codearbiter/database';
-import { defaultRuntime, findImageId, loadConfig as loadRunnerConfig } from '@codearbiter/runner';
-import { JUDGE_QUEUE, JudgeJob, WORKER_HEARTBEATS } from '@codearbiter/shared';
+import {
+  findImageId,
+  loadConfig as loadRunnerConfig,
+  probeSandbox,
+  requireRuntime,
+} from '@codearbiter/runner';
+import { Language, JUDGE_QUEUE, JudgeJob, WORKER_HEARTBEATS } from '@codearbiter/shared';
 import { Worker } from 'bullmq';
 import { loadWorkerConfig } from './config.ts';
 import { beat, serveHealth } from './health.ts';
@@ -23,14 +28,23 @@ const runner = { ...loadRunnerConfig(process.env), instanceId: id };
 await mkdir(runner.jobRoot, { recursive: true, mode: 0o700 });
 
 // Without Docker a worker would only use up attempts, so do not start.
-const sandboxRuntime = await defaultRuntime();
-for (const [language, image] of Object.entries(runner.images)) {
-  // Pinned by ID, so that the stored image is the one that ran.
-  const imageId = await findImageId(image);
-  if (imageId) runner.images[language as keyof typeof runner.images] = imageId;
-  else logger.error({ language, image }, 'sandbox image not found');
-}
+await requireRuntime(runner.runtime);
 await sweepOwn(runner, logger);
+await Promise.all(
+  Language.options.map(async (language) => {
+    const image = runner.images[language] ?? '';
+    const imageId = await findImageId(image);
+    if (!imageId) {
+      logger.error({ language, image }, 'sandbox image not found');
+      if (process.env['NODE_ENV'] === 'production') throw new Error(`no sandbox image for ${language}`);
+      return;
+    }
+    // Pinned by ID, so that the stored image is the one that ran.
+    runner.images[language] = imageId;
+    // A sandbox that does not work would also use up attempts.
+    await probeSandbox(language, runner);
+  }),
+);
 
 const db = createDatabase({ url: config.DATABASE_URL, maxConnections: config.WORKER_CONCURRENCY * 2 + 2 });
 const redis = createRedis(config.REDIS_URL, logger);
@@ -43,7 +57,6 @@ const context: JudgeContext = {
   logger,
   hint: hintSender(redis, logger),
   runner,
-  sandboxRuntime,
   giveUp: giveUp.signal,
 };
 
@@ -146,4 +159,4 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     });
   });
 }
-logger.info({ concurrency: config.WORKER_CONCURRENCY, sandboxRuntime }, 'worker started');
+logger.info({ concurrency: config.WORKER_CONCURRENCY, sandboxRuntime: runner.runtime }, 'worker started');

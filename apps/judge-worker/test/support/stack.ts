@@ -36,7 +36,7 @@ export interface Submitted {
 export interface User {
   id: string;
   request(method: string, path: string, body?: unknown, headers?: Record<string, string>): Promise<Response>;
-  submit(problemId: string, sourceCode: string): Promise<Submitted>;
+  submit(problemId: string, sourceCode: string, language?: string): Promise<Submitted>;
   /** Follows the event stream to its end and returns every view it sent. */
   follow(submissionId: string): Promise<{ views: View[]; ended: boolean; text: string }>;
 }
@@ -115,6 +115,7 @@ export class Stack {
       WORKER_CONCURRENCY: '1',
       JUDGE_JOB_ROOT: process.env['JUDGE_JOB_ROOT'] ?? '',
       JUDGE_CPUSET: process.env['JUDGE_CPUSET'] ?? '',
+      SANDBOX_RUNTIME: process.env['SANDBOX_RUNTIME'] ?? '',
       ...env,
     }).started('worker started');
   }
@@ -158,11 +159,11 @@ export class Stack {
     return {
       id,
       request,
-      submit: async (problemId, sourceCode) => {
+      submit: async (problemId, sourceCode, language = 'CPP20') => {
         const reply = await request(
           'POST',
           '/submissions',
-          { problemId, language: 'CPP20', sourceCode },
+          { problemId, language, sourceCode },
           { 'Idempotency-Key': randomUUID() },
         );
         if (reply.status !== 202) throw new Error(await reply.text());

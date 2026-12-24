@@ -5,6 +5,8 @@ const count = z.int().min(0);
 const MeasuredReport = z.strictObject({
   v: z.literal(1),
   error: z.null(),
+  /** Whether the sandbox ran on gVisor's kernel. */
+  gvisor: z.boolean(),
   exitCode: count.max(255).nullable(),
   signal: count.max(64).nullable(),
   cpuTimeUs: count,
@@ -13,6 +15,8 @@ const MeasuredReport = z.strictObject({
   oomKills: count,
   cpuLimitExceeded: z.boolean(),
   wallLimitExceeded: z.boolean(),
+  /** Only from supervisors that enforce the memory limit themselves. */
+  memoryLimitExceeded: z.boolean(),
   outputLimitExceeded: z.boolean(),
   artifactLimitExceeded: z.boolean(),
   stdoutBytes: count,

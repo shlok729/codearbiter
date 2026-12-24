@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { InfrastructureError } from './errors.ts';
 import { HOST_DEADLINE_MARGIN_MS, type SandboxLimits } from './limits.ts';
 import { parseReport, type SupervisorReport } from './report.ts';
+import { applyLimits, type SandboxRuntime } from './runtime.ts';
 
 const COMMAND_TIMEOUT_MS = 30_000;
 const MAX_REPORT_BYTES = 512 * 1024;
@@ -16,6 +17,7 @@ export const LABELS = {
 } as const;
 
 export interface ContainerSpec {
+  runtime: SandboxRuntime;
   image: string;
   labels: Record<string, string>;
   /** Read-only files. No writable host path is ever mounted. */
@@ -23,8 +25,11 @@ export interface ContainerSpec {
   limits: SandboxLimits;
   cpuset: string | undefined;
   seccompProfile: string;
-  /** Arguments for the supervisor, which is the image's entrypoint. */
-  command: string[];
+  /** What the supervisor does. It is the image's entrypoint. */
+  mode: 'compile' | 'run';
+  /** Its other options, except those that depend on the runtime. */
+  options: string[];
+  program: string[];
 }
 
 export interface ContainerResult {
@@ -37,8 +42,10 @@ export interface ContainerResult {
 
 export function buildCreateArguments(name: string, spec: ContainerSpec): string[] {
   const { limits } = spec;
+  const applied = applyLimits(spec.runtime, limits);
   return [
     'create',
+    `--runtime=${spec.runtime}`,
     `--name=${name}`,
     '--pull=never',
     ...Object.entries(spec.labels).map(([key, value]) => `--label=${key}=${value}`),
@@ -49,22 +56,29 @@ export function buildCreateArguments(name: string, spec: ContainerSpec): string[
     `--security-opt=seccomp=${spec.seccompProfile}`,
     '--read-only',
     `--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=${limits.tmpfsBytes}`,
-    `--memory=${limits.memoryBytes}`,
-    `--memory-swap=${limits.memoryBytes}`,
+    `--memory=${applied.hostMemoryBytes}`,
+    `--memory-swap=${applied.hostMemoryBytes}`,
     '--cpus=1',
     ...(spec.cpuset ? [`--cpuset-cpus=${spec.cpuset}`] : []),
-    `--pids-limit=${limits.pids}`,
+    `--pids-limit=${applied.hostPids}`,
+    ...(applied.guestPids === null ? [] : [`--ulimit=nproc=${applied.guestPids}`]),
     '--ulimit=core=0',
     '--ulimit=nofile=256',
     `--ulimit=fsize=${limits.fileBytes}`,
-    ...(limits.stackBytes === null ? [] : [`--ulimit=stack=${limits.stackBytes}`]),
+    ...(applied.stackBytes === null ? [] : [`--ulimit=stack=${applied.stackBytes}`]),
     '--ipc=none',
     '--log-driver=none',
     ...spec.files.map(
       (file) => `--mount=type=bind,src=${file.hostPath},dst=${file.containerPath},readonly`,
     ),
     spec.image,
-    ...spec.command,
+    spec.mode,
+    ...(applied.supervisorMemoryBytes === null
+      ? []
+      : ['--memory-bytes', String(applied.supervisorMemoryBytes)]),
+    ...spec.options,
+    '--',
+    ...spec.program,
   ];
 }
 
@@ -171,12 +185,14 @@ export async function listJudgeContainers(): Promise<
   });
 }
 
-/** The runtime Docker uses for sandboxes. Fails if Docker cannot be reached. */
-export async function defaultRuntime(): Promise<string> {
-  const result = await docker(['info', '--format={{.DefaultRuntime}}']);
-  const runtime = result.stdout.toString('utf8').trim();
-  if (result.code !== 0 || !runtime) throw new InfrastructureError(describeFailure(result));
-  return runtime;
+/** Fails if Docker cannot be reached or does not know the runtime. */
+export async function requireRuntime(runtime: SandboxRuntime): Promise<void> {
+  const result = await docker(['info', '--format={{range $name, $_ := .Runtimes}}{{$name}} {{end}}']);
+  const known = result.stdout.toString('utf8').trim().split(' ');
+  if (result.code !== 0 || known[0] === '') throw new InfrastructureError(describeFailure(result));
+  if (!known.includes(runtime)) {
+    throw new InfrastructureError(`Docker has no runtime named ${runtime}, only ${known.join(', ')}`);
+  }
 }
 
 /** The ID of a local image, or null if there is none. */
@@ -231,18 +247,26 @@ export async function runContainer(
     signal?.throwIfAborted();
     if (deadline.passed) throw new InfrastructureError('the supervisor missed the host deadline');
 
-    return await interpret(name, finished);
+    return await interpret(name, spec.runtime, finished);
   } finally {
     stop();
     await removal;
   }
 }
 
-async function interpret(name: string, finished: CommandResult): Promise<ContainerResult> {
+async function interpret(
+  name: string,
+  runtime: SandboxRuntime,
+  finished: CommandResult,
+): Promise<ContainerResult> {
   const { stdout } = finished;
   const parsed = parseReport(finished.stderr.toString('utf8'));
   if (parsed.ok) {
     const { report } = parsed;
+    // A runtime can be registered under any name.
+    if (report.gvisor !== (runtime === 'runsc')) {
+      return failed(`the sandbox did not run on ${runtime}`, false);
+    }
     // The supervisor counts what it sent, so a stream cut short is noticed here
     // instead of being compared and reported as WA.
     if (finished.stdoutBytes !== report.stdoutBytes + report.artifactBytes) {

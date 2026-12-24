@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { execute } from '../support/sandbox.ts';
+import { execute, GVISOR } from '../support/sandbox.ts';
 
 const MIB = 1024 * 1024;
 const failed = (outcome: string, reason: string | null = null) => ({
@@ -42,7 +42,8 @@ describe('processes', () => {
   });
 
   it('reaps orphans, so they do not use up the process limit', async () => {
-    const { stdout, classification } = await execute(`
+    const { stdout, classification } = await execute(
+      `
       #include <cstdio>
       #include <sys/wait.h>
       #include <unistd.h>
@@ -55,7 +56,10 @@ describe('processes', () => {
           usleep(1000);
         }
         puts("done");
-      }`);
+      }`,
+      // Starting a process costs about 3 ms of CPU time under gVisor.
+      { timeLimitMs: 5000 },
+    );
     expect(classification.kind).toBe('FINISHED');
     expect(stdout).toBe('done\n');
   });
@@ -109,7 +113,10 @@ describe('memory', () => {
       { memoryLimitMb: 64 },
     );
     expect(classification).toEqual(failed('MLE'));
-    expect(report.memoryPeakBytes).toBeLessThanOrEqual(64 * MIB);
+    // gVisor's supervisor stops the program after the limit is crossed, not at it, and
+    // the host's limit bounds how far. The container settings test covers swap there.
+    expect(report.memoryPeakBytes).toBeLessThanOrEqual((GVISOR ? 128 : 64) * MIB);
+    if (GVISOR) return;
 
     const { stdout } = await execute(`
       #include <fstream>

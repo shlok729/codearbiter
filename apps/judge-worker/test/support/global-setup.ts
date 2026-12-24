@@ -7,7 +7,7 @@ const ROOT = fileURLToPath(new URL('../../../..', import.meta.url));
 
 /** One PostgreSQL server for the run, and the real sandbox image. */
 export async function setup(): Promise<() => Promise<void>> {
-  execFileSync('pnpm', ['--silent', 'sandbox:build', '--quiet'], { cwd: ROOT, stdio: 'inherit' });
+  execFileSync('pnpm', ['--silent', 'sandbox:build'], { cwd: ROOT, stdio: 'inherit' });
   const stopDatabase = await startDatabase();
   return async () => {
     await stopDatabase();

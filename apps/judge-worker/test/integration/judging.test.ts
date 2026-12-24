@@ -43,7 +43,7 @@ describe('a submission', () => {
       lockedBy: worker.id,
       processingLeaseUntil: null,
       effectiveTimeLimitMs: 500,
-      sandboxRuntime: 'runc',
+      sandboxRuntime: process.env['SANDBOX_RUNTIME'] || 'runc',
     });
     expect(run.sandboxImage).toMatch(/^sha256:/);
     expect(run.testResults.map((row) => row.outcome)).toEqual(outcomes);
@@ -53,6 +53,31 @@ describe('a submission', () => {
     // The program printed the hidden sums 14003 and 14005 only into the comparator.
     for (const hidden of ['2 7001', '7003', '3 7002', '7005']) expect(text).not.toContain(hidden);
     expect([...containersOf(judgeRunId), ...directoriesOf(judgeRunId)]).toEqual([]);
+  });
+
+  it.each([
+    {
+      language: 'JAVA',
+      source: `import java.util.*; class Main { public static void main(String[] a) {
+        var in = new Scanner(System.in); System.out.println(in.nextLong() + in.nextLong()); } }`,
+      broken: 'class Main { int undefined_name = ; }',
+      limits: { effectiveTimeLimitMs: 800, effectiveMemoryLimitMb: 224 },
+    },
+    {
+      language: 'PYTHON',
+      source: 'print(sum(map(int, input().split())))',
+      broken: 'undefined_name = = 1',
+      limits: { effectiveTimeLimitMs: 550, effectiveMemoryLimitMb: 64 },
+    },
+  ])('is judged in $language, and stores the limits it really had', async ({ language, source, broken, limits }) => {
+    const { judgeRunId } = await user.submit(problem.id, source, language);
+    const run = await stack.finished(judgeRunId);
+    expect(run).toMatchObject({ verdict: 'AC', attempt: 1, ...limits });
+    expect(run.sandboxImage).toMatch(/^sha256:/);
+
+    const failed = await stack.finished((await user.submit(problem.id, broken, language)).judgeRunId);
+    expect(failed).toMatchObject({ verdict: 'CE', attempt: 1 });
+    expect(failed.compileOutput).toContain('undefined_name');
   });
 
   it('keeps program output for sample tests only', async () => {

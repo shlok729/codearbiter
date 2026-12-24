@@ -15,5 +15,6 @@ export default defineConfig({
     testTimeout: 60_000,
     // Each worker keeps about one sandbox CPU busy.
     maxWorkers: 4,
+    maxConcurrency: 8,
   },
 });

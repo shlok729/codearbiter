@@ -14,15 +14,16 @@ import { InfrastructureError } from './errors.ts';
 import { judge, type JudgeRequest } from './judge.ts';
 import { loadTests, readLimited } from './test-files.ts';
 
-const USAGE = `Usage: arbiter-runner run --language cpp20 --source FILE --tests DIR
-         [--time-limit-ms 1000] [--memory-limit-mb 256] [--json]
+const USAGE = `Usage: arbiter-runner run --language cpp20|java|python --source FILE
+         --tests DIR [--time-limit-ms 1000] [--memory-limit-mb 256] [--json]
 
 DIR holds pairs of files: NAME.in and NAME.out.
 
 Exit codes: 0 judged (any user verdict), 1 judge failure (IE), 2 invalid usage,
 130 or 143 interrupted.
 
-Environment: JUDGE_CPUSET, JUDGE_JOB_ROOT, JUDGE_INSTANCE_ID, SANDBOX_IMAGE_CPP20
+Environment: SANDBOX_RUNTIME (runc or runsc), JUDGE_CPUSET, JUDGE_JOB_ROOT,
+JUDGE_INSTANCE_ID, SANDBOX_IMAGE_CPP20, SANDBOX_IMAGE_JAVA, SANDBOX_IMAGE_PYTHON
 `;
 
 interface Invocation {
