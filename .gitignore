@@ -7,3 +7,9 @@ coverage/
 
 # Generated Prisma client
 packages/database/src/generated/
+
+# Next.js and Playwright output
+.next/
+next-env.d.ts
+test-results/
+playwright-report/

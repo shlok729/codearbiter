@@ -55,29 +55,42 @@ export class Stack {
   readonly redis: TestRedis;
   readonly processes: Process[] = [];
   readonly #databaseUrl: string;
+  /** The web origin that the APIs accept mutations from. */
+  readonly #origin: string;
   #api = '';
 
-  private constructor(databaseUrl: string, redis: TestRedis) {
+  private constructor(databaseUrl: string, redis: TestRedis, origin: string) {
     this.#databaseUrl = databaseUrl;
+    this.#origin = origin;
     this.redis = redis;
     this.db = createDatabase({ url: databaseUrl });
   }
 
-  static async start(databaseUrl = createTestDatabase()): Promise<Stack> {
-    const stack = new Stack(databaseUrl, await startRedis());
+  static async start(databaseUrl = createTestDatabase(), origin = ORIGIN): Promise<Stack> {
+    const stack = new Stack(databaseUrl, await startRedis(), origin);
+    stack.#api = await stack.api('api');
+    return stack;
+  }
+
+  /** Starts an API process on a free port and returns its address. */
+  async api(name: string, env: Record<string, string> = {}): Promise<string> {
     const port = String(await freePort());
-    stack.#api = `http://127.0.0.1:${port}`;
-    const api = stack.#spawn('api', 'api/src/main.ts', {
+    const spawned = this.#spawn(name, 'api/src/main.ts', {
       API_PORT: port,
-      APP_ORIGIN: ORIGIN,
+      APP_ORIGIN: this.#origin,
       COOKIE_SECURE: 'false',
       REGISTRATION_ENABLED: 'true',
       RATE_LIMIT_AUTH_IP_PER_MINUTE: '100000',
       RATE_LIMIT_SUBMISSIONS_PER_MINUTE: '100000',
       SSE_POLL_INTERVAL_MS: '1000',
+      ...env,
     });
-    await api.started('API listening');
-    return stack;
+    await spawned.started('API listening');
+    return `http://127.0.0.1:${port}`;
+  }
+
+  get apiUrl(): string {
+    return this.#api;
   }
 
   #spawn(name: string, entrypoint: string, env: Record<string, string>): Process {
@@ -122,13 +135,14 @@ export class Stack {
 
   async user(role: 'USER' | 'ADMIN' = 'USER'): Promise<User> {
     const base = this.#api;
+    const origin = this.#origin;
     const name = `u${randomUUID().slice(0, 12)}`;
     const email = `${name}@example.test`;
     let cookie = '';
     const request: User['request'] = (method, path, body, headers = {}) =>
       fetch(`${base}/api/v1${path}`, {
         method,
-        headers: { Origin: ORIGIN, Cookie: cookie, 'Content-Type': 'application/json', ...headers },
+        headers: { Origin: origin, Cookie: cookie, 'Content-Type': 'application/json', ...headers },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
     const registered = await request('POST', '/auth/register', {

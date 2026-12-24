@@ -184,6 +184,40 @@ Each entry gives the decision, why it was made, what else was considered and wha
 **Why:** it is the version checked for D4. `msgpackr-extract` would run an install script, and is an optional speed-up.
 **Cost:** slower encoding, which does not matter for jobs of three IDs.
 
+## M4 implementation choices
+
+### D39. A route handler proxies `/api/v1`, not a Next.js rewrite
+**Why:** measured on 2026-12-24 with Next 16.5.3 under `next start`, a rewrite passed every stream check: events arrived one at a time, headers were unchanged, an idle stream lasted 35 s and closed tabs freed their API slots. It failed one other: the destination is fixed by `next build`, so a build could not be pointed at another API. The handler passed the same checks and reads `API_URL` at run time.
+**Cost:** about a hundred lines, with a header allowlist that must grow when the API gains a header. Next compresses the handler's JSON replies; event streams are left alone because of `no-transform`.
+
+### D40. The web proxy does not forward `X-Forwarded-For`
+**Why:** a client can send that header itself, and rate limits would then trust it.
+**Cost:** behind the web app's proxy every visitor has the web server's address, so the per-address login limits are shared. This suits local use. In production the reverse proxy sends `/api/v1` straight to the API (`architecture.md`), and M6 must set it up that way.
+
+### D41. The web app listens on the loopback address only
+**Why:** `next dev` and `next start` listen on every interface by default, which would offer a `runc`-only judge to the local network before the launch gate (D3).
+**Cost:** other devices cannot reach it.
+
+### D42. Monaco is used directly, without `@monaco-editor/react`
+**Why:** that wrapper is documented to load Monaco from a CDN by default (not checked here). Importing the editor core, its features and C++ highlighting keeps everything on our origin, which was checked.
+**Cost:** a small component of our own. The editor reads its text with `\n` line endings on every system (`debugging-log.md`).
+
+### D43. `@next/eslint-plugin-next` and `eslint-plugin-react-hooks` without `eslint-config-next`
+**Why:** the config also brings `eslint-plugin-react` 7, which was not expected to work with ESLint 10 (not tried).
+**Cost:** the React and accessibility rules of that config do not run.
+
+### D44. Statements show no images and no raw HTML
+**Why:** an image on another site would tell it who reads a problem, and raw HTML could run scripts.
+**Cost:** problems cannot include diagrams.
+
+### D45. Drafts are kept in `localStorage`, keyed by problem and language
+**Why:** as specified, and code survives a reload and a lost session.
+**Cost:** people sharing a browser profile see each other's drafts, and logging out keeps them.
+
+### D46. The end-to-end stack is started by a program in `apps/judge-worker/test`
+**Why:** `apps/web` may not import the database or runner packages, even in tests. Playwright runs the launcher as a process and reads where the servers are.
+**Cost:** the web tests depend on another package's test support, and ESLint lets `apps/web/e2e` alone use `child_process`.
+
 ## Not yet verified
 
 | Assumption | Checked in |
@@ -191,5 +225,4 @@ Each entry gives the decision, why it was made, what else was considered and wha
 | Timings stay stable for memory-heavy programs and on a busy host | M6 |
 | Supervisor protections work under `runsc` (tested under `runc` in M1) | M5 |
 | Memory and MLE can be measured under gVisor | M5 |
-| Current major versions of the toolchain work together (those of M1 to M3 do) | M4 |
 | The CI workflow passes on GitHub (its commands pass locally) | First push |

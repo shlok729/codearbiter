@@ -8,7 +8,7 @@
   },
   "scripts": {
     "typecheck": "pnpm -r typecheck",
-    "lint": "eslint .",
+    "lint": "pnpm --filter @codearbiter/web typegen && eslint .",
     "test:unit": "pnpm -r test:unit",
     "test:chaos": "pnpm --filter @codearbiter/judge-worker test:chaos",
     "sandbox:build": "docker build -t codearbiter/sandbox-cpp:dev -f docker/sandboxes/cpp/Dockerfile docker",
@@ -16,13 +16,16 @@
     "db:migrate": "pnpm --filter @codearbiter/database migrate",
     "db:seed": "pnpm --filter @codearbiter/database seed",
     "api": "pnpm --filter @codearbiter/api start",
+    "web": "pnpm --filter @codearbiter/web dev",
     "judge:worker": "pnpm --filter @codearbiter/judge-worker worker",
     "judge:publisher": "pnpm --filter @codearbiter/judge-worker publisher"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
+    "@next/eslint-plugin-next": "16.5.3",
     "@types/node": "22.20.8",
     "eslint": "10.17.0",
+    "eslint-plugin-react-hooks": "7.1.1",
     "typescript": "6.0.3",
     "typescript-eslint": "8.77.0",
     "vitest": "5.1.2"
