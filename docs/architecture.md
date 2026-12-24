@@ -109,7 +109,7 @@ The proxy must not buffer or compress the event stream.
 
 ## Web security
 
-- One origin for web and API avoids CORS and keeps session cookies simple. In development, Next.js rewrites `/api`.
+- One origin for web and API avoids CORS and keeps session cookies simple. Without a reverse proxy, as in development, a route handler in the web app streams `/api/v1` to the API (D39).
 - Sessions use random opaque tokens in `HttpOnly`, `Secure`, `SameSite=Lax` cookies. Only a hash is stored.
 - Passwords use argon2id. Mutating requests must pass an `Origin` check.
 - Login, registration and submission are rate limited. Counters live in Redis, and each API process falls back to a stricter limit of its own without it.

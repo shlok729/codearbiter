@@ -1,6 +1,6 @@
 # Local development services. Values come from .env; see .env.example.
 # The judge runs on the host: `pnpm judge:publisher`, and `pnpm judge:worker` in as
-# many terminals as you want workers.
+# many terminals as you want workers. The API is `pnpm api`, the web app `pnpm web`.
 name: codearbiter
 
 services:

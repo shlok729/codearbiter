@@ -27,6 +27,37 @@ Lesson:
 
 ## Entries
 
+## 2026-12-24: the health test required an idle worker while runs were queued
+
+Milestone: M4 (found while rerunning the M3 suites)
+Component: `apps/judge-worker/test/integration/lifecycle.test.ts`
+
+Symptom: "is served on the configured port" failed with `activeRuns: 1`, expected 0.
+Reproduction: `vitest run --config vitest.docker.config.ts test/integration/lifecycle.test.ts`, five times in a row, with `JUDGE_CPUSET=0-11`. It failed 3 times of 5 with the M3 test support, and 5 of 5 with the M4 changes to it.
+Root cause: suspected. The test before it leaves most of 40 rejudge runs queued, and the new worker claims one before the request arrives.
+Fix: the test still checks the status and ID, and no longer the number of active runs.
+Lesson: a test must not assume an empty queue that an earlier test in its file filled. One passing run does not show that a test is stable.
+
+## 2026-12-24: the editor used CRLF line endings on Windows
+
+Milestone: M4
+Component: `apps/web/src/components/monaco-view.tsx`
+
+Symptom: four end-to-end tests failed because the saved draft was not the pasted code. The same paste had come back unchanged in the toolchain gate.
+Evidence:
+
+```
+Expected value: "int main() { return undefined_name; }
+"
+Received array: ["int main() { return undefined_name; }·
+"]
+```
+
+Root cause: confirmed by the fix. The gate used Chromium's own user agent (Linux). Playwright's `Desktop Chrome` profile reports Windows, where Monaco ends lines with `\r\n`. Drafts and submitted source would then depend on the user's computer. The editor's "has the value changed?" comparison would also differ after a `\n` draft was loaded (found by reading the code, not reproduced).
+Fix: the editor's text is read with `\n` line endings.
+Regression test: the end-to-end suite, which runs with the Windows profile and compares drafts and stored source exactly.
+Lesson: a browser check is only as general as the browser profile it used.
+
 ## 2026-12-23: a stopping worker hung for 15 s when Redis was down
 
 Milestone: M3

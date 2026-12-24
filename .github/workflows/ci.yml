@@ -24,3 +24,5 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm lint
       - run: pnpm test:unit
+      # The end-to-end tests need Docker sandboxes and run locally.
+      - run: pnpm --filter @codearbiter/web build

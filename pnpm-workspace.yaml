@@ -8,3 +8,5 @@ allowBuilds:
   # Optional native speed-up for BullMQ, which works without it.
   msgpackr-extract: false
   prisma: true
+  # Only used for image optimisation, which the web app turns off.
+  sharp: false
