@@ -5,4 +5,6 @@ packages:
 # Only these dependencies may run install scripts.
 allowBuilds:
   '@prisma/engines': true
+  # Optional native speed-up for BullMQ, which works without it.
+  msgpackr-extract: false
   prisma: true

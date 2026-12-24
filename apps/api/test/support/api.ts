@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createDatabase, type Database } from '@codearbiter/database';
@@ -9,6 +10,7 @@ import { createApp } from '../../src/app.ts';
 import { loadConfig } from '../../src/config.ts';
 import { createLogger } from '../../src/logger.ts';
 import { createRedis } from '../../src/redis.ts';
+import { createSubmissionUpdates, type SubmissionUpdates } from '../../src/updates.ts';
 
 export const ORIGIN = 'http://localhost:3000';
 export const PASSWORD = 'correct horse battery';
@@ -76,8 +78,10 @@ export class Client {
 
 export interface Api {
   base: string;
+  databaseUrl: string;
   db: Database;
   redis: Redis | null;
+  updates: SubmissionUpdates;
   /** Every line the API logged. */
   logs: string[];
   client(): Client;
@@ -110,7 +114,8 @@ export async function startApi(
   );
   const db = createDatabase({ url: config.DATABASE_URL });
   const redis = config.REDIS_URL ? createRedis(config.REDIS_URL, logger) : null;
-  const app = createApp({ config, db, redis, logger });
+  const updates = createSubmissionUpdates(config.REDIS_URL, logger);
+  const app = createApp({ config, db, redis, logger, updates });
   const server = await new Promise<Server>((resolve) => {
     const listening = app.listen(0, '127.0.0.1', () => {
       resolve(listening);
@@ -120,17 +125,25 @@ export async function startApi(
 
   return {
     base,
+    databaseUrl,
     db,
     redis,
+    updates,
     logs,
     client: () => new Client(base),
     close: async () => {
+      updates.close();
       server.closeAllConnections();
       await new Promise((resolve) => server.close(resolve));
       redis?.disconnect();
       await db.$disconnect();
     },
   };
+}
+
+/** Waits for the API's Redis connection, which it does not need to start. */
+export async function redisReady({ redis }: Api): Promise<void> {
+  if (redis && redis.status !== 'ready') await once(redis, 'ready');
 }
 
 export interface Account extends Client {

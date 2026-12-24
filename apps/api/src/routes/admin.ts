@@ -8,13 +8,16 @@ import {
   MAX_EXPECTED_OUTPUT_BYTES,
   MAX_TEST_INPUT_BYTES,
   PageQuery,
+  RejudgeBatch,
+  SystemStatus,
   UpdateTestCaseRequest,
   UpdateVersionRequest,
   Uuid,
 } from '@codearbiter/shared';
+import { createRejudge, findRejudge } from '@codearbiter/database';
 import type { Request } from 'express';
 import type { Services } from '../dependencies.ts';
-import { notFound, parse } from '../errors.ts';
+import { AppError, notFound, parse } from '../errors.ts';
 import { currentUser, send, type Route } from '../http.ts';
 import { pageArguments, toPage } from '../pagination.ts';
 import {
@@ -34,6 +37,7 @@ import {
   updateDraft,
   updateTestCase,
 } from '../services/problem-admin.ts';
+import { systemStatus } from '../services/system-status.ts';
 
 const SMALL_BODY = 4 * 1024;
 const STATEMENT_BODY = 1024 * 1024;
@@ -46,7 +50,13 @@ function id(req: Request): string {
   return parsed.data;
 }
 
-export function adminRoutes({ db }: Services): Route[] {
+export function adminRoutes({ db, redis }: Services): Route[] {
+  async function rejudgeView(batchId: string) {
+    const batch = await findRejudge(db, batchId);
+    if (!batch) throw notFound();
+    return { ...batch, createdAt: batch.createdAt.toISOString() };
+  }
+
   const route = (
     method: Route['method'],
     path: string,
@@ -93,6 +103,23 @@ export function adminRoutes({ db }: Services): Route[] {
       const problemId = id(req);
       await unpublishProblem(db, problemId);
       send(res, 200, AdminProblem, await problemView(db, problemId));
+    }),
+    route('post', '/problems/:id/rejudge', async (req, res) => {
+      const requestedBy = currentUser(res).id;
+      const result = await createRejudge(db, { problemId: id(req), requestedBy });
+      if (result.kind === 'problem_not_found') throw notFound();
+      if (result.kind === 'not_published') {
+        throw new AppError('CONFLICT', 'The problem has no published version');
+      }
+      const batch = await rejudgeView(result.batchId);
+      req.log.info({ rejudgeBatchId: batch.id, runs: batch.total }, 'rejudge requested');
+      send(res, 202, RejudgeBatch, batch);
+    }),
+    route('get', '/rejudges/:id', async (req, res) => {
+      send(res, 200, RejudgeBatch, await rejudgeView(id(req)));
+    }),
+    route('get', '/status', async (_req, res) => {
+      send(res, 200, SystemStatus, await systemStatus(db, redis));
     }),
     route('get', '/versions/:id', async (req, res) => {
       send(res, 200, AdminVersion, await versionView(db, id(req)));

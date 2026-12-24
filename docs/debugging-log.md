@@ -27,6 +27,52 @@ Lesson:
 
 ## Entries
 
+## 2026-12-23: a stopping worker hung for 15 s when Redis was down
+
+Milestone: M3
+Component: `apps/judge-worker/src/worker.ts`
+
+Symptom: `SIGTERM` during a Redis outage released the run and removed its container, but the process then stayed until its forced exit.
+Evidence:
+
+```
+exit codes 1, 0 after 15130 ms
+```
+
+Root cause: confirmed by the fix. `Worker.close()` waits until BullMQ has told Redis about its last job, which cannot happen during an outage.
+Fix: once no run is active and Redis is disconnected, the worker stops waiting for BullMQ.
+Regression test: `shutdown-outage.test.ts`.
+Lesson: test shutdown during an outage as well as normal shutdown.
+
+## 2026-12-23: processes took work before their health port was open
+
+Milestone: M3
+Component: `apps/judge-worker/src/health.ts`
+
+Symptom: the health test passed in one run and failed in the next.
+Evidence:
+
+```
+Caused by: Error: connect ECONNREFUSED 127.0.0.1:37569
+```
+
+Root cause: confirmed. `listen()` was not awaited, so "started" was logged first. If the port had been taken, a worker could also have crashed after claiming runs.
+Fix: the port is opened before the queue is connected, and a taken port stops the process from starting.
+Regression test: `lifecycle.test.ts`, "stops a process from starting when its port is taken".
+Lesson: a flaky test can point at a real ordering problem.
+
+## 2026-12-23: an error message could quote a program's stderr
+
+Milestone: M3
+Component: `packages/runner/src/report.ts`
+
+Symptom: found while deciding what a worker may log. A supervisor report that was cut short is quoted in the error, up to 300 characters.
+Evidence: with the smallest possible measurements, the program's stderr starts at character 292, so the excerpt ended with `"stderrBase64":"c2VjcmV`. With typical values it starts at 304 and is not reached.
+Root cause: confirmed. A program can print its hidden input to stderr, and the worker logs such errors and stores them in `outbox_events.last_error`.
+Fix: the excerpt stops before `stderrBase64`.
+Regression test: `report.test.ts`, "does not quote program output from a report that was cut short".
+Lesson: a length limit is not a privacy control.
+
 ## 2026-12-23: API log lines had no request ID
 
 Milestone: M2

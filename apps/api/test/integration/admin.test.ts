@@ -46,7 +46,7 @@ const sha256 = (value: string) => createHash('sha256').update(value).digest('hex
 describe('the admin role', () => {
   it('guards every admin route against visitors and users', async () => {
     const adminRoutes = routes({} as never).filter((route) => route.access === 'admin');
-    expect(adminRoutes).toHaveLength(11);
+    expect(adminRoutes).toHaveLength(14);
     expect(routes({} as never).every((r) => r.access === 'admin' || !r.path.includes('/admin'))).toBe(
       true,
     );
@@ -226,6 +226,8 @@ describe('drafting and publishing', () => {
       await admin.get('/api/v1/admin/versions/not-a-uuid'),
       await admin.post(`/api/v1/admin/problems/${id}/versions`),
       await admin.post(`/api/v1/admin/problems/${id}/unpublish`),
+      await admin.post(`/api/v1/admin/problems/${id}/rejudge`),
+      await admin.get(`/api/v1/admin/rejudges/${id}`),
       await admin.post(`/api/v1/admin/versions/${id}/publish`),
       await addTest(id, true, 'x'),
       await admin.delete(`/api/v1/admin/test-cases/${id}`),

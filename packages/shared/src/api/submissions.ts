@@ -55,6 +55,10 @@ export const SubmissionView = z.strictObject({
 });
 export type SubmissionView = z.infer<typeof SubmissionView>;
 
+/** What the event stream sends: the full view, without the source. */
+export const SubmissionEvent = SubmissionView.omit({ sourceCode: true });
+export type SubmissionEvent = z.infer<typeof SubmissionEvent>;
+
 export const SubmissionSummary = z.strictObject(summary);
 export type SubmissionSummary = z.infer<typeof SubmissionSummary>;
 

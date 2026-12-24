@@ -1,0 +1,23 @@
+{
+  "name": "@codearbiter/judge-worker",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "worker": "node --env-file-if-exists=../../.env src/worker.ts",
+    "publisher": "node --env-file-if-exists=../../.env src/publisher.ts",
+    "typecheck": "tsc -p .",
+    "test:unit": "vitest run --dir test/unit",
+    "test:integration": "vitest run --config vitest.docker.config.ts --dir test/integration",
+    "test:chaos": "vitest run --config vitest.docker.config.ts --dir test/chaos"
+  },
+  "dependencies": {
+    "@codearbiter/database": "workspace:*",
+    "@codearbiter/runner": "workspace:*",
+    "@codearbiter/shared": "workspace:*",
+    "bullmq": "6.9.0",
+    "ioredis": "6.2.0",
+    "pino": "10.4.0",
+    "zod": "4.6.7"
+  }
+}

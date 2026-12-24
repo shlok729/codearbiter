@@ -20,6 +20,13 @@ const Environment = z.object({
   RATE_LIMIT_AUTH_IP_PER_MINUTE: count(30),
   RATE_LIMIT_AUTH_ACCOUNT_PER_MINUTE: count(10),
   RATE_LIMIT_SUBMISSIONS_PER_MINUTE: count(10),
+  /** Open event streams per user, in each API process. */
+  SSE_MAX_STREAMS_PER_USER: count(5),
+  /** How often a stream reads PostgreSQL without being told to. */
+  SSE_POLL_INTERVAL_MS: count(5000),
+  SSE_KEEPALIVE_MS: count(15_000),
+  /** Streams end after this, so that a browser reconnects and is authenticated again. */
+  SSE_MAX_DURATION_MS: count(900_000),
   LOG_LEVEL: z.enum(['silent', 'error', 'warn', 'info', 'debug']).default('info'),
 });
 

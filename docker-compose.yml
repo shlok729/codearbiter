@@ -1,4 +1,6 @@
 # Local development services. Values come from .env; see .env.example.
+# The judge runs on the host: `pnpm judge:publisher`, and `pnpm judge:worker` in as
+# many terminals as you want workers.
 name: codearbiter
 
 services:
@@ -25,7 +27,7 @@ services:
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?set it in .env}
     # Through the image's entrypoint, so that the server does not run as root.
-    # BullMQ (M3) needs noeviction.
+    # BullMQ needs noeviction.
     command:
       - sh
       - -c

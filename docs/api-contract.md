@@ -120,10 +120,11 @@ data: {}
 ```
 
 - The first event is always the current state. Each later event replaces the previous one.
-- After a terminal state the server sends `end` and closes. **The client must then call `close()`**, because `EventSource` reconnects by default.
+- The state is terminal when `status` is `COMPLETED` and `rejudgeInProgress` is false. The server then sends `end` and closes. **The client must then call `close()`**, because `EventSource` reconnects by default.
 - A comment line is sent regularly to keep the connection alive.
 - Responses set `Cache-Control: no-cache, no-transform` so proxies do not compress or buffer them.
-- The API limits open streams per user. The page keeps at most one open, since HTTP/1.1 browsers allow few connections per origin.
+- A stream that closes without `end` should be reopened, which `EventSource` does. This happens after 15 minutes, so that the session is checked again, and when the API restarts.
+- The API limits open streams per user (5 in each API process) and answers `RATE_LIMITED` beyond that. The page keeps at most one open, since HTTP/1.1 browsers allow few connections per origin.
 
 ## What users can see
 
@@ -155,14 +156,16 @@ All routes require the `ADMIN` role and are under `/admin`.
 | `DELETE /admin/test-cases/:id` | Remove a draft's test |
 | `POST /admin/versions/:id/publish` | Freeze the version and make it current. A published one is only made current again |
 | `POST /admin/problems/:id/unpublish` | Hide the problem |
-| `POST /admin/problems/:id/rejudges` | Rejudge against the published version |
+| `POST /admin/problems/:id/rejudge` | Rejudge all its submissions against the published version |
 | `GET /admin/rejudges/:id` | Rejudge progress |
+| `GET /admin/status` | Unfinished runs, outbox backlog, queue and live processes |
 
 - Publishing requires a title, a statement, valid limits and at least one test.
 - `POST /admin/problems` takes `{ slug, title? }`. `PATCH /admin/versions/:id` takes any of `title`, `statementMd`, `timeLimitMs`, `memoryLimitMb`. A test case is `{ isSample, input, expectedOutput }`, and `PATCH` takes any of those.
 - Test data is UTF-8 text. The server numbers the tests, samples first.
 - **Hidden tests are write-only, also for admins.** A version shows each test's ordinal, byte sizes and SHA-256, and the data of sample tests only. Making a hidden test a sample requires sending both texts again.
-- The rejudge routes arrive in M3.
+- Both rejudge routes return `{ id, problemId, targetVersionId, createdAt, total, completed, verdicts }`, where `verdicts` counts finished runs, such as `{ "AC": 3 }`. Starting one returns 202, or `CONFLICT` if the problem is not published. Submissions already waiting for the same version are not queued twice.
+- `GET /admin/status` returns `{ runs, outbox, redis, workers, publishers }`. The last two are null without Redis. Queue counts are part of each publisher.
 - Changing a published version returns `VERSION_IMMUTABLE`.
 - Each test input is limited to 16 MiB, each expected output to 8 MiB, and each version to 64 MiB in total.
 

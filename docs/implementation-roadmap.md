@@ -7,7 +7,7 @@
 - `pnpm typecheck`, `pnpm lint` and all earlier test suites must also pass.
 - The user reviews and approves before the next milestone starts.
 
-Each command is created in the milestone that first lists it. M1's exist; later ones do not yet.
+Each command is created in the milestone that first lists it. Those of M1 to M3 exist; later ones do not yet.
 
 ## M1: C++20 execution engine
 
@@ -41,7 +41,7 @@ The Docker suites build the sandbox image first. Set `JUDGE_CPUSET` to pin sandb
 
 ## M2: Data and API
 
-**Status:** implemented, awaiting the user's review.
+**Status:** complete, merged and tagged `m2-complete`.
 
 **Scope:** `packages/database`, `apps/api`, development Compose file for PostgreSQL and Redis, auth, problems, versions, tests, submission creation and history, outbox rows. Submissions stay `QUEUED`.
 
@@ -62,6 +62,8 @@ pnpm --filter @codearbiter/api test:integration
 Tests use real PostgreSQL and Redis in containers.
 
 ## M3: Distributed judging
+
+**Status:** implemented, awaiting the user's review.
 
 **Scope:** `apps/judge-worker` (worker, publisher, reaper), leases and fencing, retries, rejudging, SSE.
 
@@ -147,7 +149,8 @@ Buying a VPS, configuring a domain and opening registration are the user's actio
 
 - **Statement timeout.** The API limits how long it waits to connect to PostgreSQL, not how long a query may run. A server that accepts connections but hangs would stall requests. Only `/readyz` has its own deadline.
 - **Smaller limit for sample tests.** A sample may be as large as any test (16 MiB), and the problem page returns every sample in full.
-- **Cleanup.** Expired sessions are removed only when their user logs in again.
+- **Docker outages.** While Docker is down, a worker still claims runs and uses up their attempts, so they end in IE after a few seconds of backoff. Pausing the worker until Docker answers would avoid that.
+- **Cached test data.** A worker loads all tests of a version for every run. They never change, so it could keep recent versions in memory.
 
 ## Requirement coverage
 

@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   classifyCompile,
@@ -77,9 +77,11 @@ export async function withJob<T>(
   if (!adapter || !image) throw new Error(`Language not available: ${request.language}`);
 
   await mkdir(config.jobRoot, { recursive: true, mode: 0o700 });
-  // mkdtemp gives a random name and mode 0700. The daemon mounts single files
+  // mkdtemp adds a random suffix and sets mode 0700. The daemon mounts single files
   // from it as root, so the sandbox user needs access to the files only.
-  const directory = await mkdtemp(join(config.jobRoot, 'codearbiter-job-'));
+  const directory = await mkdtemp(
+    join(config.jobRoot, `codearbiter-job-${request.judgeRunId}-${request.leaseToken}-`),
+  );
   try {
     return await use({
       config,
@@ -97,6 +99,20 @@ export async function withJob<T>(
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+}
+
+const JOB_DIRECTORY = /^codearbiter-job-([0-9a-f-]{36})-(\d+)-\w+$/;
+
+/** Job directories under a root, with the run and lease that each was made for. */
+export async function listJobDirectories(
+  jobRoot: string,
+): Promise<{ path: string; judgeRunId: string; leaseToken: string }[]> {
+  const found = [];
+  for (const name of await readdir(jobRoot)) {
+    const [, judgeRunId, leaseToken] = JOB_DIRECTORY.exec(name) ?? [];
+    if (judgeRunId && leaseToken) found.push({ path: join(jobRoot, name), judgeRunId, leaseToken });
+  }
+  return found;
 }
 
 /** Writes a file that the sandbox user can read, replacing any earlier one. */
@@ -205,6 +221,16 @@ const decodeStderr = (report: SupervisorReport | null) =>
   Buffer.from(report?.stderrBase64 ?? '', 'base64');
 
 /**
+ * Follows a run while it is judged. Each call is awaited before judging goes on,
+ * and an error stops the run and is thrown by `judge`.
+ */
+export interface JudgeObserver {
+  compiled?: () => Promise<void>;
+  /** Only called for tests that ran. `stdout` may reveal hidden input. */
+  tested?: (result: TestResult, stdout: Buffer) => Promise<void>;
+}
+
+/**
  * Judges one submission: compiles once, then runs tests in order, each in a new
  * container, until one fails.
  *
@@ -214,6 +240,7 @@ export async function judge(
   request: JudgeRequest,
   config: RunnerConfig,
   signal?: AbortSignal,
+  observer: JudgeObserver = {},
 ): Promise<JudgeResult> {
   return withJob(request, config, signal, async (job) => {
     const compiled = await compileProgram(job, request.source);
@@ -227,6 +254,8 @@ export async function judge(
         tests: request.tests.map((_, index) => skipped(index + 1)),
       };
     }
+
+    await observer.compiled?.();
 
     let failure: { outcome: Exclude<TestOutcome, 'AC' | 'SKIPPED'>; reason: VerdictReason | null } | null =
       null;
@@ -243,12 +272,14 @@ export async function judge(
       } else if (!outputsMatch(stdout, test.expectedOutput)) {
         failure = { outcome: 'WA', reason: null };
       }
-      tests.push({
+      const result: TestResult = {
         ordinal,
         outcome: failure?.outcome ?? 'AC',
         timeMs: report && Math.round(report.cpuTimeUs / 1000),
         memoryKb: report && Math.round(report.memoryPeakBytes / 1024),
-      });
+      };
+      tests.push(result);
+      await observer.tested?.(result, stdout);
     }
 
     return {

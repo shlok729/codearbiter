@@ -3,13 +3,16 @@ import { createApp } from './app.ts';
 import { loadConfig } from './config.ts';
 import { createLogger } from './logger.ts';
 import { createRedis } from './redis.ts';
+import { createSubmissionUpdates } from './updates.ts';
 
 const config = loadConfig(process.env);
 const logger = createLogger(config.LOG_LEVEL);
 const db = createDatabase({ url: config.DATABASE_URL });
 const redis = config.REDIS_URL ? createRedis(config.REDIS_URL, logger) : null;
 
-const server = createApp({ config, db, redis, logger }).listen(
+const updates = createSubmissionUpdates(config.REDIS_URL, logger);
+
+const server = createApp({ config, db, redis, logger, updates }).listen(
   config.API_PORT,
   config.API_HOST,
   (error) => {
@@ -24,6 +27,7 @@ const server = createApp({ config, db, redis, logger }).listen(
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.once(signal, () => {
     logger.info({ signal }, 'shutting down');
+    updates.close(); // Ends open event streams, which would keep the server running.
     server.close(() => {
       redis?.disconnect();
       void db.$disconnect();

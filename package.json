@@ -10,11 +10,14 @@
     "typecheck": "pnpm -r typecheck",
     "lint": "eslint .",
     "test:unit": "pnpm -r test:unit",
+    "test:chaos": "pnpm --filter @codearbiter/judge-worker test:chaos",
     "sandbox:build": "docker build -t codearbiter/sandbox-cpp:dev -f docker/sandboxes/cpp/Dockerfile docker",
     "arbiter-runner": "node packages/runner/src/cli.ts",
     "db:migrate": "pnpm --filter @codearbiter/database migrate",
     "db:seed": "pnpm --filter @codearbiter/database seed",
-    "api": "pnpm --filter @codearbiter/api start"
+    "api": "pnpm --filter @codearbiter/api start",
+    "judge:worker": "pnpm --filter @codearbiter/judge-worker worker",
+    "judge:publisher": "pnpm --filter @codearbiter/judge-worker publisher"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

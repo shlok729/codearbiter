@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { describeError } from '../../src/logger.ts';
+import { describeError } from '@codearbiter/database';
 
 describe('logged errors', () => {
   it('drop the message of anything from the database, including in the stack', () => {

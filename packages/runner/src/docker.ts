@@ -152,6 +152,39 @@ export async function listManagedContainers(instanceId?: string): Promise<string
   return result.stdout.toString('utf8').split('\n').filter(Boolean);
 }
 
+/** Managed containers in any state, with the run and lease that each was made for. */
+export async function listJudgeContainers(): Promise<
+  { name: string; judgeRunId: string; leaseToken: string }[]
+> {
+  const fields = [`{{.Names}}`, `{{.Label "${LABELS.judgeRun}"}}`, `{{.Label "${LABELS.leaseToken}"}}`];
+  const result = await docker([
+    'ps',
+    '--all',
+    `--filter=label=${LABELS.managed}=true`,
+    `--format=${fields.join(' ')}`,
+  ]);
+  if (result.code !== 0) throw new InfrastructureError(describeFailure(result));
+  const lines = result.stdout.toString('utf8').split('\n').filter(Boolean);
+  return lines.map((line) => {
+    const [name = '', judgeRunId = '', leaseToken = ''] = line.split(' ');
+    return { name, judgeRunId, leaseToken };
+  });
+}
+
+/** The runtime Docker uses for sandboxes. Fails if Docker cannot be reached. */
+export async function defaultRuntime(): Promise<string> {
+  const result = await docker(['info', '--format={{.DefaultRuntime}}']);
+  const runtime = result.stdout.toString('utf8').trim();
+  if (result.code !== 0 || !runtime) throw new InfrastructureError(describeFailure(result));
+  return runtime;
+}
+
+/** The ID of a local image, or null if there is none. */
+export async function findImageId(image: string): Promise<string | null> {
+  const result = await docker(['image', 'inspect', '--format={{.Id}}', image]);
+  return result.code === 0 ? result.stdout.toString('utf8').trim() : null;
+}
+
 /**
  * Creates one container, runs it to completion and always removes it.
  *

@@ -48,7 +48,7 @@ The worker and publisher share one image and codebase but run as separate proces
 1. `POST /api/v1/submissions` validates the request and resolves the currently published version.
 2. One PostgreSQL transaction inserts `submissions`, `judge_runs` and `outbox_events`. The API returns 202.
 3. The publisher claims due outbox rows with `FOR UPDATE SKIP LOCKED`, adds a BullMQ job, and marks the row `PUBLISHED`.
-4. The job payload is only `{ "submissionId": "...", "judgeRunId": "..." }`. Its ID is `${judgeRunId}_${outboxEventId}`.
+4. The job payload is only `{ submissionId, judgeRunId, outboxEventId }`. Its ID is `${judgeRunId}_${outboxEventId}`.
 5. The worker claims the run in PostgreSQL. If the run is complete or has a live lease, the job ends without work.
 6. The worker loads the source and tests, compiles once, and runs tests in order until one fails.
 7. A final transaction stores the verdict, marks remaining tests `SKIPPED` and updates the submission's current run.
@@ -74,13 +74,17 @@ A worker may also claim a run directly from an expired lease, which returns it t
 
 **Delivery is at-least-once.** A job may be delivered or executed more than once. Results stay correct because claims are conditional, writes are fenced and results are unique per run.
 
-**Leases.** A claim increments `lease_token` and `attempt` and sets `processing_lease_until`. The worker renews the lease with a heartbeat. If a renewal fails or finds a newer token, the worker aborts and kills that run's containers.
+**Leases.** A claim increments `lease_token` and `attempt` and sets `processing_lease_until`. The worker renews the lease with a heartbeat. If a renewal finds that the lease is gone, or none succeeds for a whole lease, the worker aborts and kills that run's containers.
 
-**Retries.** PostgreSQL owns them. On an infrastructure error the worker returns the run to `QUEUED` and inserts an outbox event whose `next_attempt_at` applies exponential backoff with jitter. After `max_attempts`, the run completes as IE. BullMQ's own retries are off.
+**Retries.** PostgreSQL owns them. On an infrastructure error the worker returns the run to `QUEUED` and inserts an outbox event whose `next_attempt_at` applies exponential backoff with jitter. After `max_attempts`, the run completes as IE. BullMQ's own retries are off. A worker that is shut down gives its run back without using an attempt.
 
-**Reaper.** It runs periodically and handles two cases:
+**Reaper.** It runs in the publisher process, periodically, and handles two cases:
 - An expired lease in `COMPILING` or `JUDGING`: re-dispatch, or complete as IE if attempts are used up.
 - A `QUEUED` run with no pending outbox event and no live BullMQ job: re-dispatch.
+
+It also prunes expired sessions and old outbox events.
+
+**Sweeping.** Only workers can reach Docker, so they remove what dead workers left. At startup a worker removes every container under its own `WORKER_ID`. Then it periodically removes containers and job directories whose lease token is no longer current. Runs that its database does not know are left alone.
 
 ### Failure handling
 
@@ -92,14 +96,14 @@ A worker may also claim a run directly from an expired lease, which returns it t
 | Worker crashes mid-run | The lease expires, then the reaper re-dispatches |
 | Worker stalls, then resumes | Its token is stale, so its writes affect no rows |
 | Redis loses all data | Queued runs are re-dispatched by the reaper |
-| PostgreSQL is unavailable | The API returns 503; workers cannot renew leases, so they abort |
+| PostgreSQL is unavailable | The API returns 503; workers cannot renew leases, so they abort. Their runs are judged again later |
 | Docker is unavailable | Infrastructure retry, then IE |
 
 BullMQ requires Redis to use `maxmemory-policy=noeviction`. AOF persistence reduces recovery work but is not needed for correctness.
 
 ## Live updates
 
-The browser opens an `EventSource` on the submission. The API sends a snapshot from PostgreSQL, then subscribes to Redis hints. A hint only prompts another PostgreSQL read. A slow fallback poll covers lost hints. Each event holds the full current view, so no replay is needed.
+The browser opens an `EventSource` on the submission. The API registers for Redis hints, then sends a snapshot from PostgreSQL, so no change falls between the two. Each API process has one Redis subscription, shared by its streams. A hint only prompts another PostgreSQL read. A slow fallback poll covers lost hints. Each event holds the full current view, so no replay is needed. A stream ends when the run is complete and no rejudge is under way.
 
 The proxy must not buffer or compress the event stream.
 
@@ -130,5 +134,6 @@ Workers need only PostgreSQL, Redis and Docker addresses, so moving them to anot
 ## Observability
 
 - **Logs:** pino JSON with `requestId`, `submissionId`, `judgeRunId` and `attempt`. No source code, test data or credentials. Database errors are logged by code only, because their messages can quote whole rows.
-- **Metrics:** queue depth, oldest pending outbox event, time to verdict, compile and container start durations, verdict counts, infrastructure retries, reaped leases, fenced-off writes.
+- **Status:** workers and publishers write heartbeats to Redis, which expire. `GET /admin/status` shows them with counts from PostgreSQL. Each process can also serve `/healthz` on `127.0.0.1` (`HEALTH_PORT`).
+- **Metrics (M6):** queue depth, oldest pending outbox event, time to verdict, compile and container start durations, verdict counts, infrastructure retries, reaped leases, fenced-off writes.
 - Basic logs arrive with each component. Prometheus and Grafana arrive in M6.

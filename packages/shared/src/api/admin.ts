@@ -1,5 +1,7 @@
 import { z } from 'zod';
+import { Verdict } from '../enums.ts';
 import { ProblemLimits } from '../judging.ts';
+import { PublisherHeartbeat, WorkerHeartbeat } from '../messaging.ts';
 import { page, StoredText, Timestamp, UnicodeText, Uuid } from './common.ts';
 import { Slug } from './problems.ts';
 
@@ -86,3 +88,33 @@ export const AdminProblem = z.strictObject({
 export type AdminProblem = z.infer<typeof AdminProblem>;
 
 export const AdminProblemList = page(AdminProblem);
+
+const count = z.int().min(0);
+
+export const RejudgeBatch = z.strictObject({
+  id: Uuid,
+  problemId: Uuid,
+  targetVersionId: Uuid,
+  createdAt: Timestamp,
+  total: count,
+  completed: count,
+  /** Finished runs by verdict. */
+  verdicts: z.partialRecord(Verdict, count),
+});
+export type RejudgeBatch = z.infer<typeof RejudgeBatch>;
+
+export const SystemStatus = z.strictObject({
+  /** Unfinished runs by status. */
+  runs: z.strictObject({ QUEUED: count, COMPILING: count, JUDGING: count }),
+  outbox: z.strictObject({
+    pending: count,
+    publishing: count,
+    /** How long the oldest due event has waited. Null when none is due. */
+    oldestDueSeconds: z.number().min(0).nullable(),
+  }),
+  redis: z.enum(['up', 'down', 'not_configured']),
+  /** From heartbeats in Redis. Null without Redis. */
+  workers: z.array(WorkerHeartbeat).nullable(),
+  publishers: z.array(PublisherHeartbeat).nullable(),
+});
+export type SystemStatus = z.infer<typeof SystemStatus>;

@@ -1,6 +1,13 @@
 import { execFileSync } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { PG_READY, startContainer, waitUntilReady, type Container, migrate } from '@codearbiter/database/testing';
+import {
+  migrate,
+  PG_READY,
+  startContainer,
+  startRedis,
+  waitUntilReady,
+  type TestRedis,
+} from '@codearbiter/database/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   PASSWORD,
@@ -21,20 +28,12 @@ async function until(check: () => Promise<boolean>) {
   }
 }
 
-const password = randomBytes(12).toString('hex');
-let redis: Container;
+let redis: TestRedis;
 let redisUrl: string;
-const startRedis = () =>
-  startContainer({
-    image: 'redis:8.12-alpine',
-    containerPort: 6379,
-    command: ['redis-server', '--requirepass', password],
-    ready: ['redis-cli', '-a', password, 'ping'],
-  });
 
 beforeAll(async () => {
   redis = await startRedis();
-  redisUrl = `redis://:${password}@127.0.0.1:${redis.port}`;
+  redisUrl = redis.url;
 });
 afterAll(() => redis.stop());
 

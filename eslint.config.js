@@ -33,7 +33,7 @@ export default defineConfig(
       'no-restricted-imports': [
         'error',
         {
-          paths: ['child_process', 'node:child_process', '@codearbiter/database/testing'],
+          paths: ['child_process', 'node:child_process', 'bullmq', '@codearbiter/database/testing'],
           patterns: ['@codearbiter/runner', '@codearbiter/runner/*', '**/packages/runner/**'],
         },
       ],
