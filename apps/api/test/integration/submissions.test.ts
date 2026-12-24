@@ -76,6 +76,15 @@ describe('POST /submissions', () => {
     ).toBe(1);
   });
 
+  it.each(['CPP20', 'JAVA', 'PYTHON'])('accepts %s', async (language) => {
+    const user = await signUp(api);
+    const reply = await user.post('/api/v1/submissions', {
+      body: { problemId: problem.id, language, sourceCode: 'x' },
+      headers: { 'Idempotency-Key': randomUUID() },
+    });
+    expect(reply.status).toBe(202);
+  });
+
   it('validates the key, the body, the size and the language', async () => {
     const user = await signUp(api);
     const body = { problemId: problem.id, language: 'CPP20', sourceCode: 'x' };
@@ -100,8 +109,6 @@ describe('POST /submissions', () => {
       'VALIDATION_FAILED',
     ]);
     expect(await outcome({ language: 'RUBY' })).toEqual([400, 'VALIDATION_FAILED']);
-    expect(await outcome({ language: 'JAVA' })).toEqual([422, 'LANGUAGE_NOT_AVAILABLE']);
-    expect(await outcome({ language: 'PYTHON' })).toEqual([422, 'LANGUAGE_NOT_AVAILABLE']);
     expect(await outcome({ problemId: randomUUID() })).toEqual([404, 'NOT_FOUND']);
     // The limit counts UTF-8 bytes, not characters.
     const half = MAX_SOURCE_BYTES / 2;
@@ -267,7 +274,7 @@ describe('public problem pages', () => {
       statementMd: 'Add them.',
       timeLimitMs: 1000,
       memoryLimitMb: 256,
-      languages: ['CPP20'],
+      languages: ['CPP20', 'JAVA', 'PYTHON'],
       samples: [{ ordinal: 1, input: '1 2\n', expectedOutput: '3\n' }],
     });
   });

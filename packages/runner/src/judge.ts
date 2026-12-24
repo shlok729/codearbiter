@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
@@ -17,7 +18,7 @@ import type {
 import type { RunnerConfig } from './config.ts';
 import { LABELS, runContainer, type ContainerSpec } from './docker.ts';
 import { InfrastructureError } from './errors.ts';
-import { LANGUAGES, type LanguageAdapter } from './languages.ts';
+import { LANGUAGES, withAllowance, type LanguageAdapter } from './languages.ts';
 import { COMPILE_LIMITS, runLimits } from './limits.ts';
 import type { SupervisorReport } from './report.ts';
 
@@ -74,7 +75,7 @@ export async function withJob<T>(
 ): Promise<T> {
   const adapter = LANGUAGES[request.language];
   const image = config.images[request.language];
-  if (!adapter || !image) throw new Error(`Language not available: ${request.language}`);
+  if (!image) throw new Error(`Language not available: ${request.language}`);
 
   await mkdir(config.jobRoot, { recursive: true, mode: 0o700 });
   // mkdtemp adds a random suffix and sets mode 0700. The daemon mounts single files
@@ -126,11 +127,13 @@ async function provideFile(job: Job, name: string, data: Uint8Array, mode: numbe
 
 function containerSpec(
   job: Job,
-  stage: 'compile' | 'run',
-  spec: Pick<ContainerSpec, 'files' | 'limits' | 'command'>,
+  stage: ContainerSpec['mode'],
+  spec: Pick<ContainerSpec, 'files' | 'limits' | 'options' | 'program'>,
 ): ContainerSpec {
   return {
     ...spec,
+    mode: stage,
+    runtime: job.config.runtime,
     image: job.image,
     labels: { ...job.labels, [LABELS.stage]: stage },
     cpuset: job.config.cpuset,
@@ -146,14 +149,12 @@ export async function compileProgram(job: Job, source: Uint8Array): Promise<Comp
     containerSpec(job, 'compile', {
       files: [{ hostPath: sourcePath, containerPath: `/sandbox/${job.adapter.sourceFile}` }],
       limits,
-      command: [
-        'compile',
+      options: [
         ...['--cpu-ms', String(limits.cpuMs), '--wall-ms', String(limits.wallMs)],
         ...['--stderr-bytes', String(limits.stderrBytes)],
         ...['--artifact', COMPILE_ARTIFACT, '--artifact-bytes', String(limits.outputBytes)],
-        '--',
-        ...job.adapter.compileCommand(COMPILE_ARTIFACT),
       ],
+      program: job.adapter.compileCommand(COMPILE_ARTIFACT),
     }),
     job.signal,
   );
@@ -182,7 +183,7 @@ export async function runProgram(
   input: Uint8Array,
   problemLimits: ProblemLimits,
 ): Promise<RunResult> {
-  const limits = runLimits(problemLimits);
+  const limits = runLimits(withAllowance(job.adapter, problemLimits));
   // The same name for every test: a program can read its mount paths.
   const inputPath = await provideFile(job, 'input', input, 0o444);
   const result = await runContainer(
@@ -192,29 +193,59 @@ export async function runProgram(
         { hostPath: inputPath, containerPath: SANDBOX_INPUT },
       ],
       limits,
-      command: [
-        'run',
+      options: [
         ...['--cpu-ms', String(limits.cpuMs), '--wall-ms', String(limits.wallMs)],
         ...['--stdout-bytes', String(limits.outputBytes)],
         ...['--stderr-bytes', String(limits.stderrBytes)],
         ...['--stdin', SANDBOX_INPUT],
-        '--',
-        ...job.adapter.runCommand(SANDBOX_ARTIFACT),
       ],
+      program: job.adapter.runCommand(SANDBOX_ARTIFACT, problemLimits),
     }),
     job.signal,
   );
 
-  const classification = classifyRun(result);
+  const { report, stdout } = result;
+  const classification = classifyRun({
+    ...result,
+    heapExhausted: report !== null && job.adapter.heapExhausted?.(report, stdout) === true,
+  });
   if (classification.kind === 'INFRASTRUCTURE_ERROR') {
     throw new InfrastructureError(`run stage: ${result.reportError ?? 'no report'}`);
   }
   return {
     classification,
-    report: result.report,
-    stdout: result.stdout,
-    stderr: decodeStderr(result.report),
+    report,
+    stdout,
+    stderr: decodeStderr(report),
   };
+}
+
+/**
+ * Starts a real sandbox and checks that its supervisor works and that it runs on
+ * the configured runtime. Finds a runtime that is registered but misconfigured.
+ *
+ * @throws {InfrastructureError} when it does not.
+ */
+export async function probeSandbox(language: Language, config: RunnerConfig): Promise<void> {
+  const request = { judgeRunId: randomUUID(), leaseToken: '0', language };
+  await withJob(request, config, undefined, async (job) => {
+    const limits = runLimits({ timeLimitMs: 5000, memoryLimitMb: 64 });
+    const { report, reportError } = await runContainer(
+      containerSpec(job, 'run', {
+        files: [],
+        limits,
+        options: [
+          ...['--cpu-ms', String(limits.cpuMs), '--wall-ms', String(limits.wallMs)],
+          ...['--stdout-bytes', '1024', '--stderr-bytes', '1024', '--stdin', '/dev/null'],
+        ],
+        // The one program in every image. It refuses to run, as it is not PID 1.
+        program: ['/sandbox/supervisor'],
+      }),
+    );
+    if (report?.exitCode !== 1) {
+      throw new InfrastructureError(`${language} sandbox: ${reportError ?? 'unexpected result'}`);
+    }
+  });
 }
 
 const decodeStderr = (report: SupervisorReport | null) =>

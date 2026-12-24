@@ -218,11 +218,54 @@ Each entry gives the decision, why it was made, what else was considered and wha
 **Why:** `apps/web` may not import the database or runner packages, even in tests. Playwright runs the launcher as a process and reads where the servers are.
 **Cost:** the web tests depend on another package's test support, and ESLint lets `apps/web/e2e` alone use `child_process`.
 
+## M5 implementation choices
+
+Numbers behind these are in `debugging-log.md` (2026-12-24).
+
+### D47. Under gVisor the supervisor enforces memory by sampling
+**Why:** gVisor has no `memory.peak` or OOM events inside the sandbox, and reaching the host's limit kills the supervisor with the program. The host's limit is 64 MiB higher, as a backstop.
+**Alternative:** the peak resident size from `wait4`. It is exact for touched memory, but gVisor counted 272 MiB for a program that touched 1 MiB spread over 256.
+**Cost:** a short spike of less than 64 MiB over the limit can go unnoticed.
+
+### D48. A seccomp filter protects PID 1, under both runtimes
+**Why:** gVisor lets a program kill or freeze PID 1. The filter needs no host setting and cannot be forgotten in a deployment.
+**Alternative:** gVisor's `--signal-unkillable-policy=linux`, as a second layer. Not tested.
+**Cost:** a list of signal routes that must be complete. A route we missed gives IE, not a forged verdict.
+
+### D49. Process limits under gVisor use `RLIMIT_NPROC`
+**Why:** gVisor's own threads count towards `--pids-limit`, and a fork bomb that reaches it crashes the sandbox. Under `runc` the same limit would count all containers of the user together, so `--pids-limit` stays there.
+**Cost:** two mechanisms, kept together in `runtime.ts`.
+
+### D50. The Java heap gets the whole memory limit
+**Why:** chosen by the project owner. A problem's limit then means the same data size as in C++.
+**Cost:** the container gets 160 MiB more, and reported memory can exceed the problem's limit.
+
+### D51. Fixed start-up allowances, no multipliers
+**Why:** chosen by the project owner. Start-up is a fixed cost that can be measured. A multiplier would be a guess about each program.
+**Cost:** problem authors must allow for slower languages. The allowances come from one laptop and should be measured again on the production host.
+
+### D52. The Java stack is 16 MiB
+**Why:** a 64 MiB stack gave recursion of 2 million frames, but an uncaught overflow then needed up to 493 MiB and 2.4 s of CPU time under gVisor, which turned RE into MLE. 16 MiB allows about 450,000 small frames.
+**Cost:** deeper recursion needs a thread with a larger stack.
+
+### D53. The compile limit is 30 s of CPU time, up from 10 s
+**Why:** a valid C++ program using many standard headers needed 7 s under `runc` and 14 s under gVisor.
+**Cost:** a compile bomb holds a worker slot for longer.
+
+### D54. A probe runs in every image before the worker takes work
+**Why:** a wrong runtime or broken image would otherwise turn submissions into IE one at a time.
+**Cost:** a few containers at every start.
+
+### D55. The supervisor's own CPU time is not charged to the program
+**Why:** its polling counted towards the program. Under gVisor an idle program reached a 200 ms limit on CPU time.
+**Cost:** one more clock read per check.
+
 ## Not yet verified
 
 | Assumption | Checked in |
 |---|---|
 | Timings stay stable for memory-heavy programs and on a busy host | M6 |
-| Supervisor protections work under `runsc` (tested under `runc` in M1) | M5 |
-| Memory and MLE can be measured under gVisor | M5 |
+| Language allowances fit the production host (measured on one laptop) | M6 |
+| A program cannot hide CPU time by sleeping around gVisor's 10 ms ticks | Open |
+| gVisor's `--signal-unkillable-policy=linux` works as a second layer | Open |
 | The CI workflow passes on GitHub (its commands pass locally) | First push |

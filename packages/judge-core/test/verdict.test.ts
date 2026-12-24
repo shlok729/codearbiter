@@ -10,6 +10,7 @@ const clean: ExecutionReport = {
   oomKills: 0,
   cpuLimitExceeded: false,
   wallLimitExceeded: false,
+  memoryLimitExceeded: false,
   outputLimitExceeded: false,
   artifactLimitExceeded: false,
 };
@@ -37,6 +38,7 @@ describe('classifyRun', () => {
     ['output limit', { outputLimitExceeded: true, ...killed }, 'RE', 'OUTPUT_LIMIT'],
     ['OOM kill', { oomKills: 1, ...killed }, 'MLE', null],
     ['OOM kill of a child process only', { oomKills: 1 }, 'MLE', null],
+    ['memory limit enforced by the supervisor', { memoryLimitExceeded: true, ...killed }, 'MLE', null],
     ['CPU limit', { cpuLimitExceeded: true, ...killed }, 'TLE', null],
     ['wall limit', { wallLimitExceeded: true, ...killed }, 'TLE', null],
     ['CPU limit crossed just before a clean exit', { cpuLimitExceeded: true }, 'TLE', null],
@@ -44,6 +46,14 @@ describe('classifyRun', () => {
     ['non-zero exit', { exitCode: 3 }, 'RE', null],
   ] as const)('classifies %s', (_name, report, outcome, reason) => {
     expect(run(report)).toEqual({ kind: 'FAILED', outcome, reason });
+  });
+
+  it('treats a language heap limit as MLE, but not for output overflow', () => {
+    const report = { ...clean, exitCode: 3 };
+    const classify = (extra: Partial<ExecutionReport>) =>
+      classifyRun({ report: { ...report, ...extra }, dockerOomKilled: false, heapExhausted: true });
+    expect(classify({})).toEqual({ kind: 'FAILED', outcome: 'MLE', reason: null });
+    expect(classify({ outputLimitExceeded: true })).toMatchObject({ outcome: 'RE' });
   });
 
   it('applies the documented order when several conditions hold', () => {

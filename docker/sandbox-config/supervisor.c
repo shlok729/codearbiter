@@ -9,13 +9,19 @@
 //   supervisor compile --cpu-ms N --wall-ms N --stderr-bytes N
 //                      --artifact PATH --artifact-bytes N -- COMPILER [ARGS...]
 //
+// Both modes accept --memory-bytes N, for runtimes whose kernel neither enforces
+// the memory limit inside the sandbox nor reports the peak (gVisor). The
+// supervisor then samples memory use and stops the program itself.
+//
 // Container stdout: program stdout (run) or the artifact (compile).
 // Container stderr: exactly one JSON report line.
 //
 // The untrusted program runs with the same uid, so everything it could use
 // against this process matters:
-//  - PID 1 ignores signals sent from inside its own PID namespace, as long as it
-//    installs no handlers. Do not add signal handlers here.
+//  - Linux ignores signals sent to PID 1 from inside its own PID namespace, as
+//    long as it installs no handlers. Do not add signal handlers here. gVisor
+//    delivers them by default, even SIGKILL, so the program also starts in its own
+//    session, under a seccomp filter that denies every way to signal PID 1.
 //  - PR_SET_DUMPABLE=0 blocks ptrace, pidfd_getfd, /proc/1/fd and /proc/1/mem.
 //  - Every private descriptor is close-on-exec, and the child also closes them
 //    all before execve.
@@ -25,18 +31,26 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/audit.h>
+#include <linux/filter.h>
+#include <linux/seccomp.h>
 #include <poll.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/pidfd.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/utsname.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -44,11 +58,13 @@
 #define MAX_STDERR_BYTES (256 * 1024)
 #define BUFFER_BYTES (64 * 1024)
 #define MAX_POLL_MS 10
+#define MEMORY_SAMPLE_US 5000
 
 struct config {
   bool compile;
   int64_t cpu_us, wall_us;
   int64_t stdout_cap, stderr_cap, artifact_cap;
+  int64_t memory_cap;  // 0 when the kernel enforces the limit.
   const char *stdin_path, *artifact_path;
   char **program;
 };
@@ -57,13 +73,13 @@ struct result {
   int status;  // wait status of the main program
   int64_t cpu_us, wall_us, memory_peak, oom_kills;
   int64_t stdout_bytes, artifact_bytes;
-  bool cpu_exceeded, wall_exceeded, output_exceeded, artifact_exceeded;
+  bool cpu_exceeded, wall_exceeded, memory_exceeded, output_exceeded, artifact_exceeded;
   bool stderr_truncated;
 };
 
 // Private descriptors. All are >= 3 and close-on-exec.
 static int report_fd = -1, output_fd = -1;
-static int peak_fd = -1, events_fd = -1, cpu_fd = -1;
+static int memory_fd = -1, events_fd = -1, cpu_fd = -1;
 
 static char stderr_data[MAX_STDERR_BYTES];
 static size_t stderr_len;
@@ -124,17 +140,21 @@ static void write_report(const struct result *r) {
   else if (WIFSIGNALED(r->status))
     snprintf(signal_number, sizeof signal_number, "%d", WTERMSIG(r->status));
 
+  // Lets the host check that it got the kernel it asked for.
+  struct utsname kernel;
+  bool gvisor = uname(&kernel) == 0 && strstr(kernel.release, "gvisor");
+
   int head = snprintf(
       line, 1024,
-      "{\"v\":1,\"error\":null,\"exitCode\":%s,\"signal\":%s,"
+      "{\"v\":1,\"error\":null,\"gvisor\":%s,\"exitCode\":%s,\"signal\":%s,"
       "\"cpuTimeUs\":%lld,\"wallTimeUs\":%lld,\"memoryPeakBytes\":%lld,\"oomKills\":%lld,"
-      "\"cpuLimitExceeded\":%s,\"wallLimitExceeded\":%s,"
+      "\"cpuLimitExceeded\":%s,\"wallLimitExceeded\":%s,\"memoryLimitExceeded\":%s,"
       "\"outputLimitExceeded\":%s,\"artifactLimitExceeded\":%s,"
       "\"stdoutBytes\":%lld,\"artifactBytes\":%lld,"
       "\"stderrTruncated\":%s,\"stderrBase64\":\"",
-      exit_code, signal_number, (long long)r->cpu_us, (long long)r->wall_us,
+      json_bool(gvisor), exit_code, signal_number, (long long)r->cpu_us, (long long)r->wall_us,
       (long long)r->memory_peak, (long long)r->oom_kills, json_bool(r->cpu_exceeded),
-      json_bool(r->wall_exceeded), json_bool(r->output_exceeded),
+      json_bool(r->wall_exceeded), json_bool(r->memory_exceeded), json_bool(r->output_exceeded),
       json_bool(r->artifact_exceeded), (long long)r->stdout_bytes,
       (long long)r->artifact_bytes, json_bool(r->stderr_truncated));
   size_t len = (size_t)head;
@@ -168,13 +188,110 @@ static int64_t read_cgroup(int fd, const char *key) {
   fail("cgroup key missing", 0);
 }
 
+// CPU time of everything in the container except this process, whose polling
+// would otherwise be charged to the program. It matters under gVisor, where each
+// check is slower and CPU time is counted in ticks of 10 ms.
+static int64_t program_cpu_us(void) {
+  struct timespec own;
+  clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &own);
+  return read_cgroup(cpu_fd, "usage_usec") - ((int64_t)own.tv_sec * 1000000 + own.tv_nsec / 1000);
+}
+
 static int open_cgroup(const char *path) {
   int fd = open(path, O_RDONLY | O_CLOEXEC);
   if (fd < 0) fail("cannot open cgroup file", errno);
   return fd;
 }
 
+// Memory has two sources. The kernel's own peak and OOM count are exact, and only
+// read at the end. Without them (`memory_cap` is set) memory use is sampled while
+// the program runs, so a peak between two samples can be missed.
+static void open_memory(const struct config *c) {
+  if (c->memory_cap) {
+    memory_fd = open_cgroup("/sys/fs/cgroup/memory.current");
+  } else {
+    memory_fd = open_cgroup("/sys/fs/cgroup/memory.peak");
+    events_fd = open_cgroup("/sys/fs/cgroup/memory.events");
+  }
+}
+
+static void sample_memory(const struct config *c, struct result *r) {
+  static int64_t next;
+  if (!c->memory_cap || now_us() < next) return;
+  int64_t used = read_cgroup(memory_fd, NULL);
+  if (used > r->memory_peak) r->memory_peak = used;
+  if (used > c->memory_cap) r->memory_exceeded = true;
+  next = now_us() + MEMORY_SAMPLE_US;
+}
+
+static void finish_memory(const struct config *c, struct result *r) {
+  if (c->memory_cap) return;
+  r->memory_peak = read_cgroup(memory_fd, NULL);
+  r->oom_kills = read_cgroup(events_fd, "oom_kill");
+}
+
 // ------------------------------------------------------------------ program
+
+#define LOAD(offset) BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offset)
+#define NUMBER offsetof(struct seccomp_data, nr)
+#define ARGUMENT(n) (offsetof(struct seccomp_data, args) + 8 * (n))  // Low half.
+#define IF_EQUAL(value, yes, no) BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, value, yes, no)
+#define DENY BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM)
+#define ALLOW BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW)
+// Denies a call whose first argument is PID 1 or -1 (everyone).
+#define NOT_TO_INIT(call) \
+  IF_EQUAL(call, 0, 5), LOAD(ARGUMENT(0)), IF_EQUAL(1, 1, 0), IF_EQUAL(~0U, 0, 1), DENY, ALLOW
+
+// Denies every way to send PID 1 a signal. The container's own seccomp profile
+// cannot do this, because it also applies to this process, which needs kill(-1).
+// 32-bit and x32 calls have other numbers and Docker's profile allows them, so they
+// are refused here. Docker's profile already refuses clone3.
+static bool protect_supervisor(void) {
+  struct sock_filter code[] = {
+      LOAD(offsetof(struct seccomp_data, arch)),
+      IF_EQUAL(AUDIT_ARCH_X86_64, 1, 0),
+      DENY,
+      LOAD(NUMBER),
+      BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K, 0x40000000, 0, 1),
+      DENY,
+      NOT_TO_INIT(SYS_kill),
+      NOT_TO_INIT(SYS_tkill),
+      NOT_TO_INIT(SYS_tgkill),
+      NOT_TO_INIT(SYS_rt_sigqueueinfo),
+      NOT_TO_INIT(SYS_rt_tgsigqueueinfo),
+      IF_EQUAL(SYS_pidfd_send_signal, 0, 1),
+      DENY,
+      // A file can be told to signal any process when it becomes ready.
+      IF_EQUAL(SYS_fcntl, 0, 6),
+      LOAD(ARGUMENT(1)),
+      IF_EQUAL(F_SETOWN, 2, 0),
+      IF_EQUAL(F_SETOWN_EX, 1, 0),
+      IF_EQUAL(F_SETSIG, 0, 1),
+      DENY,
+      ALLOW,
+      IF_EQUAL(SYS_ioctl, 0, 6),
+      LOAD(ARGUMENT(1)),
+      IF_EQUAL(FIOASYNC, 2, 0),
+      IF_EQUAL(0x8901, 1, 0),  // FIOSETOWN
+      IF_EQUAL(0x8902, 0, 1),  // SIOCSPGRP
+      DENY,
+      ALLOW,
+      // A new process can name the signal its parent gets when it ends. Orphans
+      // become children of PID 1, and CLONE_PARENT makes them so at once.
+      IF_EQUAL(SYS_clone, 0, 7),
+      LOAD(ARGUMENT(0)),
+      BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, CLONE_PARENT, 3, 0),
+      BPF_STMT(BPF_ALU | BPF_AND | BPF_K, 0xff),
+      IF_EQUAL(0, 2, 0),
+      IF_EQUAL(SIGCHLD, 1, 0),
+      DENY,
+      ALLOW,
+      ALLOW,
+  };
+  struct sock_fprog filter = {.len = sizeof code / sizeof *code, .filter = code};
+  // Its own session, so that kill(0) does not reach PID 1's process group.
+  return setsid() >= 0 && prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &filter) == 0;
+}
 
 // Runs in the forked child. Never returns.
 static _Noreturn void start_program(const struct config *c, int in, int out, int err,
@@ -192,6 +309,8 @@ static _Noreturn void start_program(const struct config *c, int in, int out, int
 
   struct rlimit no_core = {0, 0};
   if (setrlimit(RLIMIT_CORE, &no_core) < 0) goto failed;
+
+  if (!protect_supervisor()) goto failed;
 
   signal(SIGPIPE, SIG_DFL);  // An ignored signal would stay ignored across execve.
   static char *env[] = {"PATH=/usr/bin", "HOME=/tmp", "TMPDIR=/tmp", "LC_ALL=C", NULL};
@@ -287,7 +406,7 @@ static void supervise(const struct config *c, struct result *r) {
       mmap(NULL, sizeof *exec_errno, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
   if (exec_errno == MAP_FAILED) fail("mmap", errno);
 
-  int64_t cpu_start = read_cgroup(cpu_fd, "usage_usec");
+  int64_t cpu_start = program_cpu_us();
   int64_t wall_start = now_us();
 
   pid_t pid = fork();
@@ -306,15 +425,17 @@ static void supervise(const struct config *c, struct result *r) {
   bool stderr_open = true;
 
   for (;;) {
-    int64_t cpu_left = c->cpu_us - (read_cgroup(cpu_fd, "usage_usec") - cpu_start);
+    int64_t cpu_left = c->cpu_us - (program_cpu_us() - cpu_start);
     int64_t wall_left = c->wall_us - (now_us() - wall_start);
     if (cpu_left < 0) r->cpu_exceeded = true;
     if (wall_left < 0) r->wall_exceeded = true;
-    if (cpu_left < 0 || wall_left < 0 || r->output_exceeded) break;
+    sample_memory(c, r);
+    if (cpu_left < 0 || wall_left < 0 || r->memory_exceeded || r->output_exceeded) break;
     if (reap_finished(pid, &r->status)) break;
 
     int64_t sleep_ms = (cpu_left < wall_left ? cpu_left : wall_left) / 1000 + 1;
     if (sleep_ms > MAX_POLL_MS) sleep_ms = MAX_POLL_MS;
+    if (c->memory_cap && sleep_ms > MEMORY_SAMPLE_US / 1000) sleep_ms = MEMORY_SAMPLE_US / 1000;
 
     bool pending = f.start < f.end;
     // poll ignores negative descriptors.
@@ -332,7 +453,8 @@ static void supervise(const struct config *c, struct result *r) {
 
   r->wall_us = now_us() - wall_start;
   kill_everything(pid, &r->status);
-  r->cpu_us = read_cgroup(cpu_fd, "usage_usec") - cpu_start;
+  r->cpu_us = program_cpu_us() - cpu_start;
+  if (r->cpu_us < 0) r->cpu_us = 0;  // The two clocks are not read at the same instant.
   // The program may have crossed a limit between the last check and its exit.
   if (r->cpu_us > c->cpu_us) r->cpu_exceeded = true;
   if (r->wall_us > c->wall_us) r->wall_exceeded = true;
@@ -393,6 +515,7 @@ static struct config parse_arguments(int argc, char **argv) {
     else if (strcmp(name, "--stdout-bytes") == 0) c.stdout_cap = parse_number(value);
     else if (strcmp(name, "--stderr-bytes") == 0) c.stderr_cap = parse_number(value);
     else if (strcmp(name, "--artifact-bytes") == 0) c.artifact_cap = parse_number(value);
+    else if (strcmp(name, "--memory-bytes") == 0) c.memory_cap = parse_number(value);
     else if (strcmp(name, "--artifact") == 0) c.artifact_path = value;
     else if (strcmp(name, "--stdin") == 0) c.stdin_path = value;
     else fail("unknown argument", EINVAL);
@@ -427,20 +550,17 @@ int main(int argc, char **argv) {
   close(null);
   if (fcntl(output_fd, F_SETFL, O_WRONLY | O_NONBLOCK) < 0) fail("fcntl", errno);
 
-  peak_fd = open_cgroup("/sys/fs/cgroup/memory.peak");
-  events_fd = open_cgroup("/sys/fs/cgroup/memory.events");
-  cpu_fd = open_cgroup("/sys/fs/cgroup/cpu.stat");
-
   struct config c = parse_arguments(argc, argv);
+  cpu_fd = open_cgroup("/sys/fs/cgroup/cpu.stat");
+  open_memory(&c);
   struct result r = {0};
   supervise(&c, &r);
 
-  bool stopped = r.cpu_exceeded || r.wall_exceeded;
+  bool stopped = r.cpu_exceeded || r.wall_exceeded || r.memory_exceeded;
   if (c.compile && !stopped && WIFEXITED(r.status) && WEXITSTATUS(r.status) == 0)
     send_artifact(&c, &r);
 
-  r.memory_peak = read_cgroup(peak_fd, NULL);
-  r.oom_kills = read_cgroup(events_fd, "oom_kill");
+  finish_memory(&c, &r);
   write_report(&r);
   return 0;
 }

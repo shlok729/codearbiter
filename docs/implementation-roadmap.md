@@ -7,7 +7,7 @@
 - `pnpm typecheck`, `pnpm lint` and all earlier test suites must also pass.
 - The user reviews and approves before the next milestone starts.
 
-Each command is created in the milestone that first lists it. Those of M1 to M4 exist; later ones do not yet.
+Each command is created in the milestone that first lists it. Those of M1 to M5 exist; later ones do not yet.
 
 ## M1: C++20 execution engine
 
@@ -86,7 +86,7 @@ pnpm test:chaos
 
 ## M4: Web application
 
-**Status:** implemented, awaiting the user's review.
+**Status:** complete, merged and tagged `m4-complete`.
 
 **Scope:** `apps/web` for users and admins: auth, problem list and page, Monaco editor, live status, history, problem management, publishing, rejudging.
 
@@ -106,6 +106,8 @@ pnpm --filter @codearbiter/web test:e2e
 End-to-end tests run against the real API, worker and sandboxes.
 
 ## M5: Java, Python and gVisor
+
+**Status:** implemented, awaiting the user's review.
 
 **Scope:** two language adapters and images, language limit adjustments, `runsc` support, seccomp tightening where tests support it.
 
@@ -155,6 +157,7 @@ Buying a VPS, configuring a domain and opening registration are the user's actio
 - **Docker outages.** While Docker is down, a worker still claims runs and uses up their attempts, so they end in IE after a few seconds of backoff. Pausing the worker until Docker answers would avoid that.
 - **Cached test data.** A worker loads all tests of a version for every run. They never change, so it could keep recent versions in memory.
 
+- **CPU time under gVisor.** Check whether a program can hide CPU time by sleeping around the 10 ms ticks, and whether the host's cgroup gives a better value.
 - **Script policy.** The web app forbids framing but sets no `script-src`. A strict one needs a nonce on every request.
 - **Uploading test files.** Admins type or paste test data, which does not suit the larger tests the API accepts, and a large sample is put whole into a text box.
 - **Past rejudges.** No endpoint lists them, so the admin page follows only the rejudge it started (its ID is in the address).

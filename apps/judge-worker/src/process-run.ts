@@ -10,7 +10,7 @@ import {
   type ClaimedRun,
   type Database,
 } from '@codearbiter/database';
-import { InfrastructureError, judge, type RunnerConfig } from '@codearbiter/runner';
+import { effectiveLimits, InfrastructureError, judge, type RunnerConfig } from '@codearbiter/runner';
 import type { WorkerConfig } from './config.ts';
 import { guardLease, type LeaseGuard } from './lease.ts';
 import type { Logger } from './logger.ts';
@@ -24,8 +24,6 @@ export interface JudgeContext {
   logger: Logger;
   hint: SendHint;
   runner: RunnerConfig;
-  /** Docker's runtime, stored with each result. */
-  sandboxRuntime: string;
   /** Aborted when a stopping worker has waited long enough. */
   giveUp: AbortSignal;
 }
@@ -114,8 +112,8 @@ async function judgeRun(context: JudgeContext, run: ClaimedRun, guard: LeaseGuar
       memoryKb: result.memoryKb,
       // PostgreSQL cannot store NUL in text, and a compiler can print it.
       compileOutput: result.compileOutput?.replaceAll('\0', '\uFFFD') ?? null,
-      limits: input.limits,
-      sandboxRuntime: context.sandboxRuntime,
+      limits: effectiveLimits(input.language, input.limits),
+      sandboxRuntime: runner.runtime,
       sandboxImage: runner.images[input.language] ?? null,
     }),
   );

@@ -35,8 +35,9 @@ test('a new user registers, solves a problem and watches it being judged', async
   await expect(page.getByRole('heading', { name: 'Sum of Two Integers' })).toBeVisible();
   await expect(page.getByText('Time limit 1000 ms · Memory limit 256 MB')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Sample 2' })).toBeVisible();
-  await expect(page.getByRole('option', { name: 'Java (not available yet)' })).toBeDisabled();
-  await expect(page.getByRole('option', { name: 'C++20' })).toBeEnabled();
+  for (const name of ['C++20', 'Java', 'Python']) {
+    await expect(page.getByRole('option', { name, exact: true })).toBeEnabled();
+  }
   await page.evaluate(() => Object.assign(window, { notReloaded: true }));
 
   // Accepted.
@@ -77,6 +78,64 @@ test('a new user registers, solves a problem and watches it being judged', async
   await expect(page.getByTestId('verdict')).toHaveText('AC');
   expect(await page.getByTestId('source').textContent()).toBe(SUM);
 });
+
+for (const { name, sum, broken, keyword } of [
+  {
+    name: 'Java',
+    keyword: 'class',
+    sum: `import java.util.Scanner;
+
+public class Main {
+    public static void main(String[] args) {
+        Scanner in = new Scanner(System.in);
+        System.out.println(in.nextLong() + in.nextLong());
+    }
+}
+`,
+    broken: 'class Main { int undefined_name = ; }\n',
+  },
+  {
+    name: 'Python',
+    keyword: 'def',
+    sum: `def main():
+    a, b = map(int, input().split())
+    print(a + b)
+
+main()
+`,
+    broken: 'undefined_name = = 1\n',
+  },
+]) {
+  test(`a ${name} solution is highlighted, judged and shown again`, async ({ page }) => {
+    await signUp(page);
+    await page.goto('/problems/sum-of-two');
+    await setCode(page, SUM);
+    await page.getByLabel('Language').selectOption({ label: name });
+    // Each language has its own draft.
+    await expect(page.locator('.monaco-editor .view-lines')).toHaveText('');
+    await setCode(page, sum);
+    // A highlighted keyword is a span of its own, in another colour than plain text.
+    const token = page.locator('.monaco-editor .view-lines span[class^="mtk"]', {
+      hasText: new RegExp(`^\\s*${keyword}\\s*$`),
+    });
+    await expect(token.first()).toBeVisible();
+    await expect(token.first()).not.toHaveClass('mtk1');
+
+    const accepted = await submit(page);
+    await expect(page.getByTestId('verdict')).toHaveText('AC');
+    await setCode(page, broken);
+    await submit(page);
+    await expect(page.getByTestId('verdict')).toHaveText('CE');
+    await expect(page.getByTestId('compile-output')).toContainText('undefined_name');
+
+    await page.getByLabel('Language').selectOption({ label: 'C++20' });
+    await expect(page.locator('.monaco-editor .view-lines')).toContainText('scanf');
+
+    await page.goto(`/submissions/${accepted}`);
+    await expect(page.getByText(name).first()).toBeVisible();
+    await expect(page.locator('body')).toContainText(keyword);
+  });
+}
 
 test('reloading while a submission is judged restores it', async ({ page }) => {
   await signUp(page);

@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 import { InfrastructureError, judge, loadConfig } from '../../src/index.ts';
 import { FIXTURES } from '../support/fixtures.ts';
-import { execute, submission } from '../support/sandbox.ts';
+import { execute, GVISOR, submission } from '../support/sandbox.ts';
 
 const config = loadConfig();
 
@@ -94,7 +94,12 @@ describe('measurement', () => {
   it('reports the memory a program touches, plus bounded overhead', async () => {
     const { report } = await execute(
       // Volatile, or GCC removes the writes.
-      '#include <cstdlib>\nint main(){auto p=(volatile char*)malloc(64<<20);for(int i=0;i<64<<20;i++)p[i]=1;}',
+      `#include <cstdlib>
+       #include <unistd.h>
+       int main(){auto p=(volatile char*)malloc(64<<20);for(int i=0;i<64<<20;i++)p[i]=1; ${
+         // Memory is sampled every 5 ms there, so a peak must last to be seen.
+         GVISOR ? 'usleep(50000);' : ''
+       }}`,
     );
     const mib = report.memoryPeakBytes / 1024 / 1024;
     expect(mib).toBeGreaterThanOrEqual(64);

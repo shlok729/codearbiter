@@ -1,4 +1,4 @@
 import type { Language } from '@codearbiter/shared';
 
-/** Java and Python arrive in M5. */
-export const AVAILABLE_LANGUAGES: Language[] = ['CPP20'];
+/** Languages that the judge workers have a sandbox for. */
+export const AVAILABLE_LANGUAGES: Language[] = ['CPP20', 'JAVA', 'PYTHON'];

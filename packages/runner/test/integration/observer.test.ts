@@ -1,10 +1,12 @@
+import { Language } from '@codearbiter/shared';
 import { describe, expect, it } from 'vitest';
 import {
-  defaultRuntime,
   findImageId,
   judge,
   listJobDirectories,
   listJudgeContainers,
+  probeSandbox,
+  requireRuntime,
   loadConfig,
 } from '../../src/index.ts';
 import { submission } from '../support/sandbox.ts';
@@ -66,8 +68,15 @@ describe('finding what a run left', () => {
 });
 
 describe('sandbox details', () => {
-  it('give the runtime and an image ID that can be used to judge', async () => {
-    expect(await defaultRuntime()).toBe('runc');
+  it('are checked before judging', async () => {
+    await requireRuntime(config.runtime);
+    await expect(requireRuntime('nope' as 'runc')).rejects.toThrow('no runtime named nope');
+    await Promise.all(Language.options.map((language) => probeSandbox(language, config)));
+    const broken = { ...config, images: { CPP20: 'codearbiter/does-not-exist:none' } };
+    await expect(probeSandbox('CPP20', broken)).rejects.toThrow('cannot create container');
+  });
+
+  it('give an image ID that can be used to judge', async () => {
     const id = await findImageId(config.images.CPP20 ?? '');
     expect(id).toMatch(/^sha256:/);
     expect(await findImageId('codearbiter/does-not-exist:none')).toBeNull();

@@ -39,9 +39,13 @@ export function runLimits({ timeLimitMs, memoryLimitMb }: ProblemLimits): Sandbo
   };
 }
 
+// GCC needs about 7 s for a program that uses much of the C++ library, and more
+// under gVisor (docs/debugging-log.md, 2026-12-24).
+const COMPILE_CPU_MS = 30_000;
+
 export const COMPILE_LIMITS: SandboxLimits = {
-  cpuMs: 10_000,
-  wallMs: wallLimit(10_000),
+  cpuMs: COMPILE_CPU_MS,
+  wallMs: wallLimit(COMPILE_CPU_MS),
   memoryBytes: 768 * MIB,
   tmpfsBytes: 128 * MIB,
   pids: 64,
