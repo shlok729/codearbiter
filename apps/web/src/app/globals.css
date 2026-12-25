@@ -1,78 +1,131 @@
 @import 'tailwindcss';
 
+@theme {
+  /* Surfaces, darkest first: the page, a panel on it, a control on a panel. */
+  --color-canvas: #0b0d11;
+  --color-panel: #12151c;
+  --color-raised: #1a1f29;
+  --color-line: #262d3a;
+
+  /* System fonts only: nothing is loaded from elsewhere. */
+  --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: ui-monospace, 'JetBrains Mono', 'Cascadia Code', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+}
+
 @layer base {
   html {
     color-scheme: dark;
+    scrollbar-color: #323a4a transparent;
   }
   body {
-    @apply bg-zinc-950 text-zinc-100 antialiased;
+    @apply bg-canvas min-h-screen text-zinc-100 antialiased;
   }
   h1 {
-    @apply text-xl font-semibold;
+    @apply text-2xl font-semibold tracking-tight;
   }
   h2 {
     @apply text-base font-semibold;
+  }
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-emerald-500;
+  }
+  ::selection {
+    @apply bg-emerald-500/30;
   }
 }
 
 @layer components {
   .page {
-    @apply mx-auto w-full max-w-5xl space-y-6 p-6;
+    @apply mx-auto w-full max-w-6xl space-y-6 px-4 py-8 sm:px-6;
   }
   .card {
-    @apply rounded-lg border border-zinc-800 bg-zinc-900 p-4;
+    @apply border-line bg-panel rounded-xl border p-5;
   }
   .btn {
-    @apply cursor-pointer rounded-md border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-sm font-medium hover:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-50;
+    @apply border-line bg-raised inline-flex cursor-pointer items-center justify-center gap-2 rounded-lg border px-3 py-1.5 text-sm font-medium whitespace-nowrap text-zinc-200 transition-colors hover:border-zinc-600 hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn-sm {
+    @apply gap-1.5 rounded-md px-2 py-1 text-xs;
   }
   .btn-primary {
-    @apply border-emerald-600 bg-emerald-700 hover:bg-emerald-600;
+    @apply border-emerald-600 bg-emerald-700 text-white hover:border-emerald-500 hover:bg-emerald-600;
   }
   .btn-danger {
-    @apply border-red-800 bg-red-950 hover:bg-red-900;
+    @apply border-rose-900 bg-rose-950/60 text-rose-200 hover:border-rose-700 hover:bg-rose-900/60;
   }
   .input {
-    @apply w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-sm focus:border-emerald-500 focus:outline-none;
+    @apply border-line bg-canvas w-full rounded-lg border px-3 py-1.5 text-sm transition-colors placeholder:text-zinc-600 hover:border-zinc-600 focus:border-emerald-500;
+  }
+  .select {
+    @apply border-line bg-raised cursor-pointer appearance-none rounded-lg border py-1.5 pr-8 pl-3 text-sm font-medium text-zinc-200 hover:border-zinc-600;
+  }
+  .checkbox {
+    @apply size-4 cursor-pointer accent-emerald-600;
   }
   .label {
-    @apply mb-1 block text-sm text-zinc-400;
+    @apply mb-1.5 block text-xs font-medium tracking-wide text-zinc-400 uppercase;
+  }
+  /* Scrolls sideways rather than widening the page. */
+  .table-wrap {
+    @apply border-line bg-panel overflow-x-auto rounded-xl border;
   }
   .table {
-    @apply w-full text-left text-sm [&_td]:border-t [&_td]:border-zinc-800 [&_td]:px-3 [&_td]:py-2 [&_th]:px-3 [&_th]:py-2 [&_th]:font-medium [&_th]:text-zinc-400;
+    @apply w-full text-left text-sm [&_tbody_tr]:transition-colors [&_tbody_tr:hover]:bg-white/[0.03] [&_td]:border-line [&_td]:border-t [&_td]:px-4 [&_td]:py-2.5 [&_th]:px-4 [&_th]:py-2.5 [&_th]:text-xs [&_th]:font-medium [&_th]:tracking-wide [&_th]:whitespace-nowrap [&_th]:text-zinc-500 [&_th]:uppercase;
   }
   .link {
-    @apply text-sky-400 hover:underline;
+    @apply text-sky-400 hover:text-sky-300 hover:underline;
   }
   .code {
-    @apply overflow-auto rounded-md border border-zinc-800 bg-zinc-950 p-3 font-mono text-xs whitespace-pre;
+    @apply border-line bg-canvas overflow-auto rounded-lg border p-3 font-mono text-xs leading-5 whitespace-pre;
   }
   .muted {
     @apply text-sm text-zinc-400;
   }
+  .pill {
+    @apply inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap ring-1 ring-inset;
+  }
+  .skeleton {
+    @apply animate-pulse rounded-md bg-white/5;
+  }
+  .note {
+    @apply rounded-lg border px-3 py-2 text-sm;
+  }
+  .note-warning {
+    @apply border-amber-500/30 bg-amber-500/10 text-amber-200;
+  }
+  .note-error {
+    @apply border-rose-500/30 bg-rose-500/10 text-rose-200;
+  }
 
   /* Problem statements rendered from Markdown. */
   .markdown {
-    @apply space-y-3 text-sm leading-6 break-words;
+    @apply space-y-3 text-sm leading-6 break-words text-zinc-300;
 
+    & strong {
+      @apply font-semibold text-zinc-100;
+    }
     & h1,
     & h2,
     & h3 {
-      @apply mt-4 font-semibold text-base;
+      @apply border-line border-b pt-3 pb-1 text-sm font-semibold text-zinc-100;
     }
     & ul {
-      @apply list-disc pl-6;
+      @apply list-disc space-y-1 pl-6;
     }
     & ol {
-      @apply list-decimal pl-6;
+      @apply list-decimal space-y-1 pl-6;
+    }
+    & li::marker {
+      @apply text-zinc-600;
     }
     & a {
       @apply text-sky-400 underline;
     }
     & code {
-      @apply rounded bg-zinc-800 px-1 font-mono text-xs;
+      @apply bg-raised rounded px-1.5 py-0.5 font-mono text-xs text-zinc-200;
     }
     & pre {
-      @apply overflow-auto rounded-md border border-zinc-800 bg-zinc-950 p-3;
+      @apply border-line bg-canvas overflow-auto rounded-lg border p-3;
     }
     & pre code {
       @apply bg-transparent p-0;
@@ -85,7 +138,7 @@
     }
     & th,
     & td {
-      @apply border border-zinc-700 px-2 py-1;
+      @apply border-line border px-2 py-1;
     }
   }
 }

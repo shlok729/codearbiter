@@ -1,14 +1,12 @@
-import Link from 'next/link';
+import { NavLink } from '../nav-link';
 
 export function AdminTabs() {
   return (
-    <nav aria-label="Admin" className="flex gap-4 text-sm">
-      <Link className="link" href="/admin/problems">
+    <nav aria-label="Admin" className="border-line bg-panel inline-flex gap-1 rounded-lg border p-1 text-sm">
+      <NavLink href="/admin/problems" match={['/admin/problems', '/admin/versions']}>
         Problems
-      </Link>
-      <Link className="link" href="/admin/status">
-        System status
-      </Link>
+      </NavLink>
+      <NavLink href="/admin/status">System status</NavLink>
     </nav>
   );
 }

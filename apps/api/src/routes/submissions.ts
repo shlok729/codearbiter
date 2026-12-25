@@ -126,6 +126,8 @@ export function submissionRoutes({ db, config, metrics, updates }: Services): Ro
           where: {
             userId: currentUser(res).id,
             ...(query.problemId ? { problemVersion: { problemId: query.problemId } } : {}),
+            ...(query.language ? { language: query.language } : {}),
+            ...(query.verdict ? { currentJudgeRun: { is: { verdict: query.verdict } } } : {}),
             ...after,
           },
           orderBy,

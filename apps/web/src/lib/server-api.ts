@@ -58,8 +58,3 @@ export async function requireAdmin(path: string): Promise<User> {
   if (user.role !== 'ADMIN') notFound();
   return user;
 }
-
-/** `?cursor=` of a list page, ready to pass on. */
-export function pageQuery(cursor: string | string[] | undefined): string {
-  return typeof cursor === 'string' && cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
-}

@@ -43,11 +43,14 @@ function handlers(route: Route, { db, limit }: Services): RequestHandler[] {
     steps.push(async (req, res, next) => {
       const token = readSessionToken(req);
       const user = token ? await findSessionUser(db, token) : null;
-      if (!user) throw new AppError('UNAUTHENTICATED', 'Sign in first');
-      if (route.access === 'admin' && user.role !== 'ADMIN') {
+      // An expired session on an optional route makes a visitor, not an error.
+      if (!user && route.access !== 'optional') {
+        throw new AppError('UNAUTHENTICATED', 'Sign in first');
+      }
+      if (route.access === 'admin' && user?.role !== 'ADMIN') {
         throw new AppError('FORBIDDEN', 'Administrators only');
       }
-      res.locals['user'] = user;
+      if (user) res.locals['user'] = user;
       next();
     });
   }

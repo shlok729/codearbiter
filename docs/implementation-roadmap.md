@@ -150,7 +150,27 @@ pnpm test:smoke
 
 Buying a VPS, configuring a domain and opening registration are the user's actions.
 
+## v1.1: Interface and problem set
+
+**Status:** implemented, awaiting the user's review.
+
+**Scope:** the look and layout of `apps/web`, a resizable problem workspace, starter templates, solved and attempted badges, submission filters, opening a past submission in the editor, and eight curated problems. No change to the runner, the supervisor, the sandbox images, the proxy or the judge worker.
+
+**Acceptance criteria**
+1. Every earlier browser test still passes. One assertion changed on purpose: a language without a draft now shows its template, not an empty editor.
+2. The new problems' sample and hidden outputs agree with independent solutions, and C++, Java and Python solutions get AC under `runc` and `runsc`.
+3. Seeding twice changes nothing, and an existing database only gains the new problems.
+4. `apps/web` still passes its isolation lint rules and loads nothing from elsewhere.
+
+```
+pnpm --filter @codearbiter/database test:integration
+pnpm --filter @codearbiter/api test:integration
+pnpm --filter @codearbiter/web test:e2e
+```
+
 ## Ideas outside the current scope
+
+- **Problem tags and difficulty.** The list has neither, so it cannot be searched or sorted.
 
 - **Pre-created containers.** M1 measured about 365 ms of container overhead per test. Creating the next container while the current one runs could hide part of it without reusing any container. Measure again on the production host first.
 

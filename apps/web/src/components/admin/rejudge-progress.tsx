@@ -20,7 +20,7 @@ export function RejudgeProgress({ batchId }: { batchId: string }) {
       <ErrorNote error={error} />
       {batch && (
         <>
-          <progress className="w-full" max={batch.total || 1} value={batch.total ? batch.completed : 1} />
+          <progress className="h-2 w-full accent-emerald-500" max={batch.total || 1} value={batch.total ? batch.completed : 1} />
           <p className="text-sm" data-testid="rejudge-progress">
             {batch.completed} of {batch.total} judged{finished(batch) ? '. Done.' : ''}
           </p>

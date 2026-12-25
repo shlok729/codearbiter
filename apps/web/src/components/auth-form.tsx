@@ -22,10 +22,15 @@ export function AuthForm({ mode, next }: { mode: 'login' | 'register'; next: str
   const other = register ? '/login' : '/register';
 
   return (
-    <main className="mx-auto w-full max-w-sm space-y-4 p-6">
-      <h1>{register ? 'Create an account' : 'Log in'}</h1>
+    <main className="mx-auto w-full max-w-sm space-y-5 px-4 py-14">
+      <header className="space-y-1 text-center">
+        <h1>{register ? 'Create an account' : 'Log in'}</h1>
+        <p className="muted">
+          {register ? 'Start solving in a minute.' : 'Welcome back to CodeArbiter.'}
+        </p>
+      </header>
       <form
-        className="card space-y-3"
+        className="card space-y-4 shadow-xl shadow-black/30"
         onSubmit={(event) => {
           event.preventDefault();
           submit(new FormData(event.currentTarget));
@@ -57,7 +62,7 @@ export function AuthForm({ mode, next }: { mode: 'login' | 'register'; next: str
           {register ? 'Register' : 'Log in'}
         </button>
       </form>
-      <p className="muted">
+      <p className="muted text-center">
         {register ? 'Already have an account? ' : 'No account yet? '}
         <Link className="link" href={`${other}?next=${encodeURIComponent(next)}`}>
           {register ? 'Log in' : 'Register'}

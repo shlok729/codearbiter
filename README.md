@@ -67,14 +67,14 @@ Results of 2026-12-25 on Linux 6.17 with Docker 29.10 and gVisor `release-202612
 
 | Suite | Command | Passed |
 |---|---|---|
-| Unit | `pnpm test:unit` | 188 |
+| Unit | `pnpm test:unit` | 206 |
 | Database: constraints, claims, fencing, timeouts | `pnpm --filter @codearbiter/database test:integration` | 66 |
-| API: auth, leaks, idempotency, streams, outages | `pnpm --filter @codearbiter/api test:integration` | 61 |
+| API: auth, leaks, idempotency, streams, outages | `pnpm --filter @codearbiter/api test:integration` | 67 |
 | Worker: real judging from submission to verdict | `pnpm --filter @codearbiter/judge-worker test:integration` | 26 |
 | Chaos: killed and frozen processes, wiped Redis | `pnpm test:chaos` | 13 |
 | Runner: verdicts and measurement | `pnpm --filter @codearbiter/runner test:integration` | 88 under `runc`, 88 under `runsc` |
 | Sandbox attacks | `pnpm --filter @codearbiter/runner test:security` | 72 under `runc`, 72 under `runsc` |
-| Browser, against the real stack | `pnpm --filter @codearbiter/web test:e2e` | 16 |
+| Browser, against the real stack | `pnpm --filter @codearbiter/web test:e2e` | 20 |
 | Production stack | `pnpm test:smoke` | all checks |
 
 Set `SANDBOX_RUNTIME=runsc` for gVisor, and `JUDGE_CPUSET` to keep sandboxes on cores of the same speed.
@@ -88,7 +88,7 @@ pnpm install
 cp .env.example .env              # then set the passwords, as the comments explain
 docker compose up -d --wait       # PostgreSQL and Redis
 pnpm sandbox:build
-pnpm db:migrate && pnpm db:seed   # the admin and four starter problems
+pnpm db:migrate && pnpm db:seed   # the admin and 12 starter problems
 ```
 
 Then start each of these in its own terminal, and open <http://localhost:3000>:

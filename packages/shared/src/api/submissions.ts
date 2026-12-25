@@ -67,4 +67,7 @@ export const SubmissionList = page(SubmissionSummary);
 export const MySubmissionsQuery = z.strictObject({
   ...PageQuery.shape,
   problemId: Uuid.optional(),
+  /** The verdict of the current run. */
+  verdict: Verdict.optional(),
+  language: Language.optional(),
 });

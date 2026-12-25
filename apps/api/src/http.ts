@@ -5,8 +5,10 @@ import type { SessionUser } from './services/sessions.ts';
 export interface Route {
   method: 'get' | 'post' | 'patch' | 'delete';
   path: string;
-  /** Who may call it. */
-  access: 'public' | 'user' | 'admin';
+  /**
+   * Who may call it. An `optional` route is public, but knows who is signed in.
+   */
+  access: 'public' | 'optional' | 'user' | 'admin';
   /** Rate limit applied before the body is read. */
   limit?: 'authIp' | 'submissions';
   /** Largest JSON body in bytes. A route without it does not read a body. */
@@ -29,7 +31,12 @@ export function send<Schema extends z.ZodType>(
   res.status(status).json(schema.parse(body));
 }
 
-/** The signed-in user. Only for routes whose access is not public. */
+/** The signed-in user of an `optional` route, or undefined for a visitor. */
+export function optionalUser(res: Response): SessionUser | undefined {
+  return (res.locals as { user?: SessionUser }).user;
+}
+
+/** The signed-in user. Only for routes that require one. */
 export function currentUser(res: Response): SessionUser {
   const user = (res.locals as { user?: SessionUser }).user;
   if (!user) throw new Error('route has no session');

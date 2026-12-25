@@ -13,7 +13,7 @@ function Stat({ label, value, testId }: { label: string; value: string | number;
   return (
     <div className="card">
       <p className="muted">{label}</p>
-      <p className="text-2xl font-semibold" data-testid={testId}>
+      <p className="mt-1 font-mono text-2xl font-semibold" data-testid={testId}>
         {value}
       </p>
     </div>
@@ -47,28 +47,30 @@ export function SystemStatusView({ initial }: { initial: SystemStatus }) {
         {workers === null ? (
           <p className="muted">Unknown: heartbeats travel through Redis.</p>
         ) : workers.length === 0 ? (
-          <p className="text-sm text-red-300">No worker is running. Submissions stay queued.</p>
+          <p className="note note-error">No worker is running. Submissions stay queued.</p>
         ) : (
-          <table className="table card" data-testid="workers">
-            <thead>
-              <tr>
-                <th>ID</th>
-                <th>Active runs</th>
-                <th>Concurrency</th>
-                <th>Last seen</th>
-              </tr>
-            </thead>
-            <tbody>
-              {workers.map((worker) => (
-                <tr key={worker.id}>
-                  <td className="font-mono">{worker.id}</td>
-                  <td>{worker.activeRuns}</td>
-                  <td>{worker.concurrency}</td>
-                  <td>{formatDate(worker.seenAt)}</td>
+          <div className="table-wrap">
+            <table className="table" data-testid="workers">
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>Active runs</th>
+                  <th>Concurrency</th>
+                  <th>Last seen</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {workers.map((worker) => (
+                  <tr key={worker.id}>
+                    <td className="font-mono">{worker.id}</td>
+                    <td>{worker.activeRuns}</td>
+                    <td>{worker.concurrency}</td>
+                    <td>{formatDate(worker.seenAt)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </section>
       <section className="space-y-2">
@@ -76,7 +78,7 @@ export function SystemStatusView({ initial }: { initial: SystemStatus }) {
         {publishers === null ? (
           <p className="muted">Unknown: heartbeats travel through Redis.</p>
         ) : publishers.length === 0 ? (
-          <p className="text-sm text-red-300">No publisher is running. New submissions are not dispatched.</p>
+          <p className="note note-error">No publisher is running. New submissions are not dispatched.</p>
         ) : (
           <ul className="card font-mono text-sm" data-testid="publishers">
             {publishers.map((publisher) => (

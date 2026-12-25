@@ -18,7 +18,7 @@ describe('seed', () => {
     const db = database.db();
     const report = await seedDatabase(db, env);
     expect(report.adminCreated).toBe(true);
-    expect(report.problemsCreated).toHaveLength(4);
+    expect(report.problemsCreated).toHaveLength(12);
 
     const admin = await db.user.findUniqueOrThrow({ where: { email: 'root@example.test' } });
     expect(admin.role).toBe('ADMIN');
@@ -28,10 +28,15 @@ describe('seed', () => {
     const problems = await db.problem.findMany({
       include: { publishedVersion: { include: { testCases: true } } },
     });
+    expect(problems).toHaveLength(12);
+    // The first four problems have three hidden tests, the curated ones 5 to 8.
+    const starters = ['sum-of-two', 'maximum-of-list', 'reverse-a-word', 'count-primes'];
     for (const problem of problems) {
       const tests = problem.publishedVersion?.testCases ?? [];
+      const hidden = tests.filter((test) => !test.isSample).length;
       expect(tests.filter((test) => test.isSample)).toHaveLength(2);
-      expect(tests.filter((test) => !test.isSample)).toHaveLength(3);
+      if (starters.includes(problem.slug)) expect(hidden).toBe(3);
+      else expect([problem.slug, hidden >= 5 && hidden <= 8]).toEqual([problem.slug, true]);
     }
   });
 
