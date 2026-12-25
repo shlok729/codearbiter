@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
-import { monaco } from './monaco';
+import { monaco, THEME } from './monaco';
 
 export interface EditorProps {
   value: string;
@@ -31,7 +31,8 @@ export default function MonacoView({ value, onChange, language, label }: EditorP
   useEffect(() => {
     if (!host.current) return;
     const created = monaco.editor.create(host.current, {
-      theme: 'vs-dark',
+      theme: THEME,
+      padding: { top: 12 },
       automaticLayout: true,
       minimap: { enabled: false },
       scrollBeyondLastLine: false,

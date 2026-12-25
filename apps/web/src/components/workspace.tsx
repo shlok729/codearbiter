@@ -5,7 +5,12 @@ import type { SolutionPaneProps } from './solution-pane';
 
 const SolutionPane = dynamic(() => import('./solution-pane'), {
   ssr: false,
-  loading: () => <p className="p-4 text-sm text-zinc-400">Loading the editor…</p>,
+  loading: () => (
+    <div role="status" className="space-y-3 p-4">
+      <p className="muted">Loading the editor…</p>
+      <div className="skeleton h-64" />
+    </div>
+  ),
 });
 
 export function Workspace(props: SolutionPaneProps) {

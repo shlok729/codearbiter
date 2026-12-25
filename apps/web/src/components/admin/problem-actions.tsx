@@ -58,41 +58,55 @@ export function ProblemActions({ problem }: { problem: AdminProblem }) {
         </button>
       </div>
       <ErrorNote error={error} />
-      <table className="table card" data-testid="versions">
-        <thead>
-          <tr>
-            <th>Version</th>
-            <th>Title</th>
-            <th>State</th>
-            <th>Created</th>
-            <th>Actions</th>
-          </tr>
-        </thead>
-        <tbody>
-          {problem.versions.map((version) => {
-            const current = version.id === problem.publishedVersionId;
-            return (
-              <tr key={version.id}>
-                <td>
-                  <Link className="link" href={`/admin/versions/${version.id}`}>
-                    v{version.versionNumber}
-                  </Link>
-                </td>
-                <td>{version.title}</td>
-                <td>{current ? 'PUBLISHED (current)' : version.state}</td>
-                <td>{formatDate(version.createdAt)}</td>
-                <td>
-                  {!current && (
-                    <button type="button" className="btn" disabled={pending} onClick={() => void publish(version.id)}>
-                      {version.state === 'DRAFT' ? 'Publish' : 'Make current'} v{version.versionNumber}
-                    </button>
-                  )}
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+      <div className="table-wrap">
+        <table className="table" data-testid="versions">
+          <thead>
+            <tr>
+              <th>Version</th>
+              <th>Title</th>
+              <th>State</th>
+              <th>Created</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {problem.versions.map((version) => {
+              const current = version.id === problem.publishedVersionId;
+              return (
+                <tr key={version.id}>
+                  <td>
+                    <Link className="link" href={`/admin/versions/${version.id}`}>
+                      v{version.versionNumber}
+                    </Link>
+                  </td>
+                  <td>{version.title}</td>
+                  <td>
+                    <span
+                      className={`pill ${
+                        current
+                          ? 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/30'
+                          : version.state === 'DRAFT'
+                            ? 'bg-amber-500/15 text-amber-300 ring-amber-500/30'
+                            : 'bg-zinc-500/15 text-zinc-400 ring-zinc-500/30'
+                      }`}
+                    >
+                      {current ? 'PUBLISHED (current)' : version.state}
+                    </span>
+                  </td>
+                  <td>{formatDate(version.createdAt)}</td>
+                  <td>
+                    {!current && (
+                      <button type="button" className="btn" disabled={pending} onClick={() => void publish(version.id)}>
+                        {version.state === 'DRAFT' ? 'Publish' : 'Make current'} v{version.versionNumber}
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

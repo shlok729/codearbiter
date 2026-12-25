@@ -8,38 +8,25 @@ import {
   type ProblemDetail,
 } from '@codearbiter/shared';
 import Link from 'next/link';
-import { useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api';
+import { loadCode, loadLanguage, saveCode, saveLanguage } from '../lib/drafts';
 import { LANGUAGE_NAMES } from '../lib/format';
 import { submissionKeys } from '../lib/submission-key';
+import { TEMPLATES } from '../lib/templates';
+import { isFinal } from '../lib/watch-submission';
 import { ErrorNote } from './error-note';
+import { ResetIcon } from './icons';
 import MonacoView from './monaco-view';
+import { ResultDrawer } from './result-drawer';
+import { Select } from './select';
+import { Split } from './split';
 import { useAction } from './use-action';
 import { useSubmission } from './use-submission';
-import { VerdictPanel, type Progress } from './verdict-panel';
+import type { Progress } from './verdict-panel';
 
 const MONACO_LANGUAGES: Record<Language, string> = { CPP20: 'cpp', JAVA: 'java', PYTHON: 'python' };
-
-const draftKey = (problemId: string, language: Language) =>
-  `codearbiter:draft:${problemId}:${language}`;
-
-// Storage can be full or forbidden. The editor works without it.
-function loadDraft(key: string): string {
-  try {
-    return window.localStorage.getItem(key) ?? '';
-  } catch {
-    return '';
-  }
-}
-
-function saveDraft(key: string, code: string): void {
-  try {
-    if (code) window.localStorage.setItem(key, code);
-    else window.localStorage.removeItem(key);
-  } catch {
-    // Nothing to do: the code stays in the editor.
-  }
-}
 
 const QUEUED: Progress = {
   status: 'QUEUED',
@@ -60,8 +47,11 @@ export interface SolutionPaneProps {
 }
 
 export default function SolutionPane({ problem, signedIn, submissionId }: SolutionPaneProps) {
-  const [language, setLanguage] = useState<Language>(problem.languages[0] ?? 'CPP20');
-  const [code, setCode] = useState(() => loadDraft(draftKey(problem.id, language)));
+  const router = useRouter();
+  const [language, setLanguage] = useState<Language>(() =>
+    loadLanguage(problem.id, problem.languages),
+  );
+  const [code, setCode] = useState(() => loadCode(problem.id, language));
   const [current, setCurrent] = useState(submissionId);
   // Known to be queued because the API has just said so, unlike one from the URL.
   const [accepted, setAccepted] = useState<{ id: string; progress: Progress } | null>(null);
@@ -71,15 +61,26 @@ export default function SolutionPane({ problem, signedIn, submissionId }: Soluti
 
   const progress = view ?? (accepted?.id === current ? accepted.progress : undefined);
   const tooLarge = new TextEncoder().encode(code).length > MAX_SOURCE_BYTES;
+  const canSubmit = signedIn && !pending && !tooLarge && code.trim() !== '';
 
   function edit(next: string) {
     setCode(next);
-    saveDraft(draftKey(problem.id, language), next);
+    saveCode(problem.id, language, next);
   }
 
   function choose(next: Language) {
     setLanguage(next);
-    setCode(loadDraft(draftKey(problem.id, next)));
+    saveLanguage(problem.id, next);
+    setCode(loadCode(problem.id, next));
+  }
+
+  function reset() {
+    const template = TEMPLATES[language];
+    const written = code !== template && code.trim() !== '';
+    if (written && !window.confirm('Replace your code with the template? This cannot be undone.')) {
+      return;
+    }
+    edit(template);
   }
 
   const submit = () =>
@@ -96,13 +97,62 @@ export default function SolutionPane({ problem, signedIn, submissionId }: Soluti
       window.history.replaceState(null, '', `?submission=${id}`);
     });
 
+  // What Ctrl+Enter does now. A ref, so that the listener is added only once.
+  const shortcut = useRef(() => {});
+  useEffect(() => {
+    shortcut.current = () => {
+      if (canSubmit) void submit();
+    };
+  });
+  useEffect(() => {
+    if (!signedIn) return;
+    const onKey = (event: KeyboardEvent) => {
+      const modified = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey;
+      if (event.key !== 'Enter' || !modified) return;
+      // On a link, the browser's own meaning stays.
+      if (event.target instanceof Element && event.target.closest('a')) return;
+      // Before the editor, which would otherwise add a line.
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) shortcut.current();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [signedIn]);
+
+  // The badge above the statement is drawn by the server, so ask it again when
+  // this result would change it.
+  const finalVerdict = view && isFinal(view) ? view.verdict : null;
+  const solved = problem.userStatus === 'SOLVED';
+  const attempted = problem.userStatus === 'ATTEMPTED';
+  useEffect(() => {
+    if (!finalVerdict || solved) return;
+    if (finalVerdict === 'AC' || !attempted) router.refresh();
+  }, [finalVerdict, solved, attempted, router]);
+
+  const messages = (tooLarge || error !== null || streamProblem) && (
+    <>
+      {tooLarge && (
+        <p role="alert" className="note note-error">
+          The source code is over {MAX_SOURCE_BYTES / 1024} KiB.
+        </p>
+      )}
+      <ErrorNote error={error} />
+      {streamProblem && (
+        <p role="status" className="note note-warning">
+          {streamProblem}
+        </p>
+      )}
+    </>
+  );
+  const shown = signedIn ? current : null;
+
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex items-center gap-3 border-b border-zinc-800 p-2">
-        <label className="flex items-center gap-2 text-sm text-zinc-400">
+      <div className="border-line bg-panel flex flex-wrap items-center gap-2 border-b px-3 py-2">
+        <label className="flex items-center gap-2 text-xs font-medium text-zinc-400">
           Language
-          <select
-            className="input w-auto"
+          <Select
             value={language}
             onChange={(event) => {
               choose(Language.parse(event.target.value));
@@ -117,56 +167,62 @@ export default function SolutionPane({ problem, signedIn, submissionId }: Soluti
                 </option>
               );
             })}
-          </select>
+          </Select>
         </label>
-        <div className="ml-auto">
+        <button type="button" className="btn" disabled={code === TEMPLATES[language]} onClick={reset}>
+          <ResetIcon />
+          Reset to template
+        </button>
+        <div className="ml-auto flex items-center gap-3">
           {signedIn ? (
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={pending || tooLarge || code.trim() === ''}
-              onClick={() => void submit()}
-            >
-              {pending ? 'Submitting…' : 'Submit'}
-            </button>
+            <>
+              <span className="hidden text-xs text-zinc-500 2xl:inline">Ctrl / ⌘ + Enter</span>
+              <button
+                type="button"
+                className="btn btn-primary"
+                title="Submit (Ctrl+Enter or ⌘+Enter)"
+                disabled={!canSubmit}
+                onClick={() => void submit()}
+              >
+                {pending ? 'Submitting…' : 'Submit'}
+              </button>
+            </>
           ) : (
-            <Link className="btn" href={`/login?next=${encodeURIComponent(`/problems/${problem.slug}`)}`}>
+            <Link
+              className="btn btn-primary"
+              href={`/login?next=${encodeURIComponent(`/problems/${problem.slug}`)}`}
+            >
               Log in to submit
             </Link>
           )}
         </div>
       </div>
-      <div className="min-h-72 flex-1">
-        <MonacoView
-          value={code}
-          onChange={edit}
-          language={MONACO_LANGUAGES[language]}
-          label="Source code"
+      <div className="min-h-0 flex-1">
+        <Split
+          direction="column"
+          initial={0.55}
+          minFirst={140}
+          minSecond={160}
+          label="Resize the editor and the result"
+          first={
+            <div className="h-full">
+              <MonacoView
+                value={code}
+                onChange={edit}
+                language={MONACO_LANGUAGES[language]}
+                label="Source code"
+              />
+            </div>
+          }
+          second={
+            <ResultDrawer
+              submissionId={shown}
+              progress={shown ? progress : undefined}
+              loading={shown !== null && !progress && !streamProblem}
+              messages={messages}
+            />
+          }
         />
-      </div>
-      <div className="max-h-[45%] space-y-2 overflow-auto border-t border-zinc-800 p-3">
-        {tooLarge && (
-          <p role="alert" className="text-sm text-red-300">
-            The source code is over {MAX_SOURCE_BYTES / 1024} KiB.
-          </p>
-        )}
-        <ErrorNote error={error} />
-        {streamProblem && (
-          <p role="status" className="text-sm text-amber-300">
-            {streamProblem}
-          </p>
-        )}
-        {current && signedIn ? (
-          <>
-            <Link className="link text-sm" href={`/submissions/${current}`}>
-              Open submission
-            </Link>
-            {progress && <VerdictPanel progress={progress} />}
-            {!progress && !streamProblem && <p className="muted">Loading…</p>}
-          </>
-        ) : (
-          <p className="muted">The result of your submission appears here.</p>
-        )}
       </div>
     </div>
   );

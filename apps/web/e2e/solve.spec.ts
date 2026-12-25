@@ -111,8 +111,9 @@ main()
     await page.goto('/problems/sum-of-two');
     await setCode(page, SUM);
     await page.getByLabel('Language').selectOption({ label: name });
-    // Each language has its own draft.
-    await expect(page.locator('.monaco-editor .view-lines')).toHaveText('');
+    // Each language has its own draft: this one has none, so it starts from its template.
+    await expect(page.locator('.monaco-editor .view-lines')).toContainText('Read from standard input');
+    await expect(page.locator('.monaco-editor .view-lines')).not.toContainText('scanf');
     await setCode(page, sum);
     // A highlighted keyword is a span of its own, in another colour than plain text.
     const token = page.locator('.monaco-editor .view-lines span[class^="mtk"]', {

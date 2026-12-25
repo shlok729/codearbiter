@@ -297,6 +297,24 @@ Numbers behind these are in `debugging-log.md` (2026-12-24).
 **Why:** a restore under pressure must not be able to destroy what is left.
 **Cost:** switching over means changing `POSTGRES_DB`, and removing the old database by hand.
 
+### D64. Problem status is computed, and only for the person asking
+**Why:** `SOLVED` and `ATTEMPTED` follow from submissions and their current runs, so a rejudge changes them without anything to keep in step. The two problem routes gained an `optional` access level: public, but aware of a session.
+**Alternative:** a table of solved problems kept by the worker, which needs a migration, worker changes and repair after rejudges.
+**Cost:** two more queries for a signed-in visitor, over the problems on the page.
+
+### D65. Drafts stay in the browser, and templates are never stored
+**Why:** "Open in editor" only has to write a draft, so it needs no endpoint and source never goes in an address. A template that is not stored as a draft can be improved later for everyone who has written nothing.
+**Alternative:** drafts on the server, which would follow the user between devices.
+**Cost:** drafts are per browser, and clearing it loses them.
+
+### D66. List pages show skeletons from inside the page, not from `loading.tsx`
+**Why:** a route-level loading file starts the response before the page runs, which fixes the status at 200. Missing pages and other users' submissions must answer 404.
+**Cost:** each list page wraps its own table in `Suspense`.
+
+### D67. Lists and selects are the browser's own
+**Why:** a native `<select>` works with a keyboard, a screen reader and a phone without more code or another package.
+**Cost:** the open list is drawn by the browser and cannot be styled to match.
+
 ## Not yet verified
 
 | Assumption | Checked in |

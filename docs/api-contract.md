@@ -54,6 +54,18 @@ Login gives the same error for an unknown email and a wrong password. Both retur
 
 Both show published problems only, for every role. Admins list the rest under `/admin/problems`. The response never includes hidden tests or how many there are.
 
+For a signed-in user, each problem also has `userStatus`:
+
+| Value | Meaning |
+|---|---|
+| `SOLVED` | One of the user's submissions, on any version, has a current run with verdict AC |
+| `ATTEMPTED` | The user has submissions to it, but none of those |
+| `null` | The user has not submitted to it |
+
+Visitors, and requests with an ended session, get no `userStatus` field at all. A rejudge can turn `SOLVED` into `ATTEMPTED` and back.
+
+`userStatus` and the filters below were added in 1.1. The contracts reject unknown fields, so the web app and the API must be upgraded together.
+
 ## Submissions
 
 ### `POST /submissions`
@@ -79,7 +91,15 @@ Response `202 Accepted`:
 
 ### `GET /me/submissions`
 
-The user's own submissions, newest first, with an optional `problemId` filter. Source is omitted.
+The user's own submissions, newest first. Source is omitted. Optional filters, which can be combined:
+
+| Query | Matches |
+|---|---|
+| `problemId` | Submissions to this problem, on any version |
+| `verdict` | The verdict of the current run. Unfinished runs match none |
+| `language` | `CPP20`, `JAVA` or `PYTHON` |
+
+An unknown value returns 400. A cursor continues the list only with the same filters.
 
 ### `GET /submissions/:id`
 

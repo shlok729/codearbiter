@@ -66,7 +66,7 @@ export function VersionForm({ version }: { version: AdminVersion }) {
         {preview ? 'Hide preview' : 'Preview'}
       </button>
       {preview && (
-        <div className="rounded-md border border-zinc-800 p-3" data-testid="preview">
+        <div className="border-line bg-canvas rounded-lg border p-4" data-testid="preview">
           <Markdown text={statement} />
         </div>
       )}

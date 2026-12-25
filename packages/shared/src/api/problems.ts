@@ -7,12 +7,18 @@ export const Slug = z
   .max(64)
   .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, 'use lower-case letters, digits and single hyphens');
 
+/** How far the signed-in user has got with a problem. */
+export const ProblemStatus = z.enum(['SOLVED', 'ATTEMPTED']);
+export type ProblemStatus = z.infer<typeof ProblemStatus>;
+
 export const ProblemSummary = z.strictObject({
   id: Uuid,
   slug: z.string(),
   title: z.string(),
   timeLimitMs: z.int(),
   memoryLimitMb: z.int(),
+  /** Absent for visitors. Null before the signed-in user has submitted anything. */
+  userStatus: ProblemStatus.nullable().optional(),
 });
 export type ProblemSummary = z.infer<typeof ProblemSummary>;
 

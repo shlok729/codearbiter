@@ -14,7 +14,8 @@ export default async function RootLayout({ children }: LayoutProps<'/'>) {
     return null;
   });
   return (
-    <html lang="en">
+    // Extensions such as Dark Reader change <html> before React reads it.
+    <html lang="en" suppressHydrationWarning>
       <body>
         <Nav user={user} />
         {children}

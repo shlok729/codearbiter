@@ -120,7 +120,7 @@ function ReplaceForm({ test }: { test: AdminTestCase }) {
     <div className="space-y-2">
       <TestFields value={texts} onChange={setTexts} />
       <label className="flex items-center gap-2 text-sm">
-        <input type="checkbox" checked={isSample} onChange={(event) => setSample(event.target.checked)} />
+        <input type="checkbox" className="checkbox" checked={isSample} onChange={(event) => setSample(event.target.checked)} />
         Sample test
       </label>
       <ErrorNote error={error} />
@@ -148,7 +148,7 @@ function TestCase({ test, editable }: { test: AdminTestCase; editable: boolean }
   };
 
   return (
-    <li className="card space-y-2" data-testid={`test-${test.ordinal}`}>
+    <li className="card space-y-3" data-testid={`test-${test.ordinal}`}>
       <div className="flex items-center gap-3">
         <h2>
           Test {test.ordinal} · {test.isSample ? 'sample' : 'hidden'}
@@ -215,7 +215,7 @@ function AddTest({ versionId }: { versionId: string }) {
       <h2>Add test</h2>
       <TestFields value={texts} onChange={setTexts} />
       <label className="flex items-center gap-2 text-sm">
-        <input type="checkbox" checked={isSample} onChange={(event) => setSample(event.target.checked)} />
+        <input type="checkbox" className="checkbox" checked={isSample} onChange={(event) => setSample(event.target.checked)} />
         Sample test
       </label>
       <ErrorNote error={error} />

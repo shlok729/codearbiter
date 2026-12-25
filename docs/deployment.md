@@ -134,6 +134,10 @@ prod up -d --wait
 
 The site is briefly unavailable. Stopping workers get 20 seconds to finish, then give their runs back without using up an attempt.
 
+Always upgrade the web app and the API together: each rejects fields that it does not know.
+
+New starter problems are not added by an update. To add them, run the seed command of [section 3](#3-start) again with the same admin email. It skips every problem whose slug already exists.
+
 Change the number of workers with `JUDGE_WORKERS` in `.env.prod` and `prod up -d`.
 
 ## Limitations

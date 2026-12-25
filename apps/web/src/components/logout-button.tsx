@@ -15,7 +15,7 @@ export function LogoutButton() {
 
   return (
     <>
-      {error !== null && <span className="text-sm text-red-300">{errorMessage(error)}</span>}
+      {error !== null && <span className="text-sm text-rose-300">{errorMessage(error)}</span>}
       <button type="button" className="btn" disabled={pending} onClick={() => void logout()}>
         Log out
       </button>
