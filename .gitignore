@@ -1,9 +1,11 @@
 node_modules/
+/backups/
 coverage/
 *.tsbuildinfo
 .env
 .env.*
 !.env.example
+!.env.prod.example
 
 # Generated Prisma client
 packages/database/src/generated/

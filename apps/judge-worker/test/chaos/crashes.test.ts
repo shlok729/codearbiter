@@ -6,8 +6,9 @@ import {
   retryRun,
   startJudging,
 } from '@codearbiter/database';
+import { freePort } from '@codearbiter/database/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { until, type Process } from '../support/processes.ts';
+import { scrape, until, type Process } from '../support/processes.ts';
 import { SLOW, SLOW_TO_COMPILE, sums } from '../support/programs.ts';
 import { containersOf, directoriesOf, Stack, type Submitted, type User } from '../support/stack.ts';
 
@@ -15,14 +16,16 @@ let stack: Stack;
 let user: User;
 let workers: Process[];
 let problem: { id: string; versionId: string };
+let publisherPort: string;
 
 beforeAll(async () => {
   stack = await Stack.start();
   user = await stack.user();
   problem = await stack.problem(user, sums(4), { memoryLimitMb: 128 });
+  publisherPort = String(await freePort());
   [workers] = await Promise.all([
     Promise.all(['a', 'b'].map((name) => stack.worker(name))),
-    stack.publisher(),
+    stack.publisher('publisher', { HEALTH_PORT: publisherPort }),
   ]);
 });
 afterAll(() => stack.close());
@@ -89,11 +92,16 @@ describe('SIGKILL of a worker', () => {
 });
 
 describe('a worker that lost its lease', () => {
-  it('changes nothing when it resumes after being frozen', async () => {
+  it('changes nothing when it resumes after being frozen, and is counted', async () => {
+    // The only worker at first, so that it is the one to be frozen.
+    for (const worker of workers) await worker.stop();
+    workers = [await stack.worker('zombie')];
+    const reapedBefore = (await scrape(publisherPort)).get('codearbiter_reaped_leases_total') ?? 0;
     const submitted = await user.submit(problem.id, SLOW);
     const { judgeRunId } = submitted;
     const zombie = await ownerDuring(judgeRunId, 'JUDGING');
     zombie.signal('SIGSTOP');
+    workers.push(await stack.worker('heir'));
     await expectOneCleanResult(submitted, zombie);
 
     const before = await stack.snapshot(judgeRunId);
@@ -103,6 +111,8 @@ describe('a worker that lost its lease', () => {
     );
     expect(zombie.logged('run completed', judgeRunId)).toEqual([]);
     expect(await stack.snapshot(judgeRunId)).toBe(before);
+    const reaper = await scrape(publisherPort);
+    expect(reaper.get('codearbiter_reaped_leases_total')).toBe(reapedBefore + 1);
     await until('its containers to be gone', () => containersOf(judgeRunId).length === 0);
 
     // It is healthy again and takes new work.

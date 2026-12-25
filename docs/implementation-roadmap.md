@@ -7,7 +7,7 @@
 - `pnpm typecheck`, `pnpm lint` and all earlier test suites must also pass.
 - The user reviews and approves before the next milestone starts.
 
-Each command is created in the milestone that first lists it. Those of M1 to M5 exist; later ones do not yet.
+Each command is created in the milestone that first lists it. All of them exist.
 
 ## M1: C++20 execution engine
 
@@ -107,7 +107,7 @@ End-to-end tests run against the real API, worker and sandboxes.
 
 ## M5: Java, Python and gVisor
 
-**Status:** implemented, awaiting the user's review.
+**Status:** complete, merged and tagged `m5-complete`.
 
 **Scope:** two language adapters and images, language limit adjustments, `runsc` support, seccomp tightening where tests support it.
 
@@ -131,6 +131,8 @@ SANDBOX_RUNTIME=runsc pnpm --filter @codearbiter/runner test:security
 
 ## M6: Observability, load and deployment
 
+**Status:** implemented, awaiting the user's review.
+
 **Scope:** Prometheus metrics, Grafana dashboards, k6 scenarios, production Compose, reverse proxy with TLS, off-host backups, operating guide.
 
 **Acceptance criteria**
@@ -139,7 +141,7 @@ SANDBOX_RUNTIME=runsc pnpm --filter @codearbiter/runner test:security
 3. Under overload the queue grows but no accepted submission is lost.
 4. A backup is restored into a clean database and checked.
 5. PostgreSQL, Redis, metrics and the Docker socket are not reachable from the internet.
-6. A smoke test submits a program to the deployed instance and gets the right verdict.
+6. A smoke test submits a program to the deployed instance and gets the right verdict. (Checked with the production images and Compose files on the development host. No public server exists yet.)
 
 ```
 pnpm test:load
@@ -152,7 +154,10 @@ Buying a VPS, configuring a domain and opening registration are the user's actio
 
 - **Pre-created containers.** M1 measured about 365 ms of container overhead per test. Creating the next container while the current one runs could hide part of it without reusing any container. Measure again on the production host first.
 
-- **Statement timeout.** The API limits how long it waits to connect to PostgreSQL, not how long a query may run. A server that accepts connections but hangs would stall requests. Only `/readyz` has its own deadline.
+- **CPU time on a busy judge.** With four workers the same program is charged up to twice the CPU time. Test with one sandbox for each physical core, and with `runc`, to find the cause.
+- **Alerts.** The dashboard has to be looked at. Prometheus could report old outbox events, IE verdicts and missing targets.
+- **IPv6 visitors.** Needs client addresses that Docker does not hide, and rate limits by network (D62).
+- **Judging on another host.** An escape from a sandbox would then not reach the database.
 - **Smaller limit for sample tests.** A sample may be as large as any test (16 MiB), and the problem page returns every sample in full.
 - **Docker outages.** While Docker is down, a worker still claims runs and uses up their attempts, so they end in IE after a few seconds of backoff. Pausing the worker until Docker answers would avoid that.
 - **Cached test data.** A worker loads all tests of a version for every run. They never change, so it could keep recent versions in memory.

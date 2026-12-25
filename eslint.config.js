@@ -51,6 +51,11 @@ export default defineConfig(
   ]),
   js.configs.recommended,
   {
+    // Runs inside k6, not Node.
+    files: ['**/*.k6.js'],
+    languageOptions: { globals: { __ENV: 'readonly', open: 'readonly' } },
+  },
+  {
     files: ['**/*.{ts,tsx}'],
     extends: [tseslint.configs.strictTypeChecked],
     languageOptions: {

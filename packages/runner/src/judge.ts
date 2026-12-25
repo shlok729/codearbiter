@@ -16,7 +16,7 @@ import type {
   VerdictReason,
 } from '@codearbiter/shared';
 import type { RunnerConfig } from './config.ts';
-import { LABELS, runContainer, type ContainerSpec } from './docker.ts';
+import { LABELS, runContainer, type ContainerSpec, type ContainerTiming } from './docker.ts';
 import { InfrastructureError } from './errors.ts';
 import { LANGUAGES, withAllowance, type LanguageAdapter } from './languages.ts';
 import { COMPILE_LIMITS, runLimits } from './limits.ts';
@@ -52,6 +52,8 @@ export interface Job {
   adapter: LanguageAdapter;
   labels: Record<string, string>;
   signal: AbortSignal | undefined;
+  /** Told about each container that gave a report. */
+  onTiming?: ((timing: ContainerTiming) => void) | undefined;
 }
 
 export type CompileResult =
@@ -157,6 +159,7 @@ export async function compileProgram(job: Job, source: Uint8Array): Promise<Comp
       program: job.adapter.compileCommand(COMPILE_ARTIFACT),
     }),
     job.signal,
+    job.onTiming,
   );
 
   const { report } = result;
@@ -202,6 +205,7 @@ export async function runProgram(
       program: job.adapter.runCommand(SANDBOX_ARTIFACT, problemLimits),
     }),
     job.signal,
+    job.onTiming,
   );
 
   const { report, stdout } = result;
@@ -259,6 +263,8 @@ export interface JudgeObserver {
   compiled?: () => Promise<void>;
   /** Only called for tests that ran. `stdout` may reveal hidden input. */
   tested?: (result: TestResult, stdout: Buffer) => Promise<void>;
+  /** For metrics. Not awaited. */
+  container?: (timing: ContainerTiming) => void;
 }
 
 /**
@@ -273,7 +279,8 @@ export async function judge(
   signal?: AbortSignal,
   observer: JudgeObserver = {},
 ): Promise<JudgeResult> {
-  return withJob(request, config, signal, async (job) => {
+  return withJob(request, config, signal, async (created) => {
+    const job: Job = { ...created, onTiming: observer.container };
     const compiled = await compileProgram(job, request.source);
     if (!compiled.ok) {
       return {

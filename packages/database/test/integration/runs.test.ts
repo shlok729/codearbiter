@@ -201,7 +201,10 @@ describe('infrastructure failures', () => {
       await startJudging(db(), lease);
       await recordTestResult(db(), lease, passed(tests[0]?.id ?? ''));
       const settled = await retryRun(db(), lease, { ...RETRY, retryBaseMs: 100_000 });
-      expect(settled).toEqual({
+      expect(settled).toMatchObject({
+        language: 'CPP20',
+        rejudge: false,
+        ageMs: expect.any(Number) as number,
         judgeRunId,
         submissionId,
         attempt,

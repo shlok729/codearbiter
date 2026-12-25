@@ -144,3 +144,32 @@ export async function pruneSessions(db: Database, limit: number): Promise<number
     DELETE FROM sessions WHERE id IN (
       SELECT id FROM sessions WHERE expires_at < now() ORDER BY expires_at LIMIT ${limit})`;
 }
+
+export interface OutboxBacklog {
+  pending: number;
+  publishing: number;
+  /** How long the oldest event has been due. Null when none is. */
+  oldestDueSeconds: number | null;
+}
+
+export async function outboxBacklog(db: Database): Promise<OutboxBacklog> {
+  const [row] = await db.$queryRaw<OutboxBacklog[]>`
+    SELECT count(*) FILTER (WHERE status = 'PENDING')::int AS pending,
+           count(*) FILTER (WHERE status = 'PUBLISHING')::int AS publishing,
+           extract(epoch FROM now() - min(next_attempt_at)
+             FILTER (WHERE next_attempt_at <= now()))::float8 AS "oldestDueSeconds"
+    FROM outbox_events WHERE status <> 'PUBLISHED'`;
+  return row ?? { pending: 0, publishing: 0, oldestDueSeconds: null };
+}
+
+export type UnfinishedRuns = Record<'QUEUED' | 'COMPILING' | 'JUDGING', number>;
+
+export async function countUnfinishedRuns(db: Database): Promise<UnfinishedRuns> {
+  const count = (status: keyof UnfinishedRuns) => db.judgeRun.count({ where: { status } });
+  const [QUEUED, COMPILING, JUDGING] = await Promise.all([
+    count('QUEUED'),
+    count('COMPILING'),
+    count('JUDGING'),
+  ]);
+  return { QUEUED, COMPILING, JUDGING };
+}

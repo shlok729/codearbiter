@@ -13,6 +13,7 @@ import { Worker } from 'bullmq';
 import { loadWorkerConfig } from './config.ts';
 import { beat, serveHealth } from './health.ts';
 import { createLogger } from './logger.ts';
+import { createWorkerMetrics } from './metrics.ts';
 import { processRun, type JudgeContext } from './process-run.ts';
 import { createRedis, createWorkerRedis, hintSender } from './redis.ts';
 import { pause, repeat } from './repeat.ts';
@@ -51,27 +52,30 @@ const redis = createRedis(config.REDIS_URL, logger);
 const queueRedis = createWorkerRedis(config.REDIS_URL, logger);
 const giveUp = new AbortController();
 const stop = new AbortController();
+const metrics = createWorkerMetrics(config.WORKER_CONCURRENCY);
 const context: JudgeContext = {
   config,
   db,
   logger,
   hint: hintSender(redis, logger),
+  metrics,
   runner,
   giveUp: giveUp.signal,
 };
 
 let activeRuns = 0;
 let stopping = false;
-const health =
-  config.HEALTH_PORT === undefined
-    ? null
-    : await serveHealth(config.HEALTH_PORT, () => ({
-        status: stopping ? 'stopping' : 'ok',
-        id,
-        activeRuns,
-        concurrency: config.WORKER_CONCURRENCY,
-        redis: redis.status,
-      }));
+const health = await serveHealth(
+  config,
+  () => ({
+    status: stopping ? 'stopping' : 'ok',
+    id,
+    activeRuns,
+    concurrency: config.WORKER_CONCURRENCY,
+    redis: redis.status,
+  }),
+  metrics,
+);
 
 const worker = new Worker<JudgeJob>(
   JUDGE_QUEUE,
@@ -81,7 +85,7 @@ const worker = new Worker<JudgeJob>(
       logger.error({ jobId: job.id }, 'malformed job ignored');
       return;
     }
-    activeRuns++;
+    metrics.activeRuns.set(++activeRuns);
     try {
       await processRun(context, parsed.data.judgeRunId);
     } catch (error) {
@@ -89,7 +93,7 @@ const worker = new Worker<JudgeJob>(
       logger.error({ err: error, judgeRunId: parsed.data.judgeRunId }, 'cannot claim the run');
       throw error;
     } finally {
-      activeRuns--;
+      metrics.activeRuns.set(--activeRuns);
     }
   },
   { connection: queueRedis, concurrency: config.WORKER_CONCURRENCY, name: id },

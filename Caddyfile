@@ -1,0 +1,24 @@
+# The only public entrance. One origin: the API under /api/v1, the web app elsewhere.
+# /metrics, /healthz and /readyz are not routed, so they end at the web app's 404.
+{
+	admin off
+}
+
+{$SITE_HOST} {
+	header Strict-Transport-Security "max-age=31536000"
+
+	# Straight to the API, so that it sees client addresses. Caddy replaces any
+	# X-Forwarded-For that a client sends.
+	#
+	# Event streams need no setting: Caddy passes text/event-stream on at once. Do
+	# not add `flush_interval -1`. It also keeps a stream open at the API after the
+	# browser has left.
+	handle /api/v1/* {
+		reverse_proxy api:4000
+	}
+
+	handle {
+		encode zstd gzip
+		reverse_proxy web:3000
+	}
+}

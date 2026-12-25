@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { loadConfig } from '../../src/config.ts';
+import { createMetrics } from '../../src/metrics.ts';
 import { createRateLimits } from '../../src/rate-limits.ts';
 
 const config = loadConfig({
@@ -10,7 +11,7 @@ const config = loadConfig({
 
 describe('rate limits without Redis', () => {
   it('allow half as many, per key, and say when to retry', async () => {
-    const limit = createRateLimits(config, null);
+    const limit = createRateLimits(config, null, createMetrics());
     for (let i = 0; i < 3; i++) await limit('submissions', 'a');
     await expect(limit('submissions', 'a')).rejects.toMatchObject({
       code: 'RATE_LIMITED',

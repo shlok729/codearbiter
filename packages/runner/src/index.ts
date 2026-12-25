@@ -5,6 +5,7 @@ export {
   listManagedContainers,
   removeContainer,
   requireRuntime,
+  type ContainerTiming,
 } from './docker.ts';
 export { InfrastructureError } from './errors.ts';
 export { effectiveLimits } from './languages.ts';

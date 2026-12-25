@@ -11,6 +11,8 @@
     "lint": "pnpm --filter @codearbiter/web typegen && eslint .",
     "test:unit": "pnpm -r test:unit",
     "test:chaos": "pnpm --filter @codearbiter/judge-worker test:chaos",
+    "test:smoke": "node scripts/smoke.mjs",
+    "test:load": "node benchmarks/run.mjs",
     "sandbox:build": "pnpm --silent \"/^sandbox:build:/\"",
     "sandbox:build:cpp": "docker build --quiet -t codearbiter/sandbox-cpp:dev -f docker/sandboxes/cpp/Dockerfile docker",
     "sandbox:build:java": "docker build --quiet -t codearbiter/sandbox-java:dev -f docker/sandboxes/java/Dockerfile docker",

@@ -7,6 +7,7 @@ import { readSessionToken } from './cookies.ts';
 import type { Dependencies, Services } from './dependencies.ts';
 import { AppError, notFound } from './errors.ts';
 import type { Route } from './http.ts';
+import { measureRequests, type Metrics, type MeasuredLocals } from './metrics.ts';
 import { requireOrigin } from './middleware/origin.ts';
 import { createRateLimits } from './rate-limits.ts';
 import { adminRoutes } from './routes/admin.ts';
@@ -32,7 +33,12 @@ export function routes(services: Services): Route[] {
  * the body is read, so only an admin can make the API read a large one.
  */
 function handlers(route: Route, { db, limit }: Services): RequestHandler[] {
-  const steps: RequestHandler[] = [];
+  const steps: RequestHandler[] = [
+    (_req, res, next) => {
+      (res.locals as MeasuredLocals).route = route;
+      next();
+    },
+  ];
   if (route.access !== 'public') {
     steps.push(async (req, res, next) => {
       const token = readSessionToken(req);
@@ -60,12 +66,13 @@ function handlers(route: Route, { db, limit }: Services): RequestHandler[] {
   return steps;
 }
 
-const handleError: ErrorRequestHandler = (error: unknown, req, res, next) => {
+const handleError = ({ errors }: Metrics): ErrorRequestHandler => (error: unknown, req, res, next) => {
   if (res.headersSent) {
     next(error);
     return;
   }
   const appError = toAppError(error);
+  errors.inc({ code: appError.code });
   if (appError.code === 'INTERNAL_ERROR' || appError.code === 'SERVICE_UNAVAILABLE') {
     req.log.error({ err: error }, 'request failed');
   }
@@ -104,14 +111,15 @@ function toAppError(error: unknown): AppError {
 }
 
 export function createApp(dependencies: Dependencies): Express {
-  const { config, logger, redis } = dependencies;
-  const services: Services = { ...dependencies, limit: createRateLimits(config, redis) };
+  const { config, logger, metrics, redis } = dependencies;
+  const services: Services = { ...dependencies, limit: createRateLimits(config, redis, metrics) };
 
   const app = express();
   app.disable('x-powered-by');
   app.disable('etag');
   app.set('trust proxy', config.TRUSTED_PROXY_HOPS);
 
+  app.use(measureRequests(metrics));
   app.use(
     pinoHttp({
       logger,
@@ -147,6 +155,6 @@ export function createApp(dependencies: Dependencies): Express {
   app.use(() => {
     throw notFound();
   });
-  app.use(handleError);
+  app.use(handleError(metrics));
   return app;
 }

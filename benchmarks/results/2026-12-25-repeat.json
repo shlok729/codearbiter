@@ -1,0 +1,271 @@
+{
+  "environment": {
+    "date": "2026-12-25T15:54:32.673Z",
+    "cpu": "13th Gen Intel(R) Core(TM) i7-13620H",
+    "memoryGiB": 15,
+    "kernel": "6.17.0-23-generic",
+    "docker": "29.10.2",
+    "runsc": "runsc version release-20261224.0",
+    "k6": "grafana/k6:2.4.0",
+    "governor": "powersave",
+    "energyPreference": "balance_performance",
+    "mainsPower": true,
+    "cpusets": {
+      "sandboxes": "0-7",
+      "services": "8-11",
+      "k6": "12-15"
+    },
+    "ratePerMinute": 10,
+    "size": {
+      "saturated": 120,
+      "steady": 100,
+      "burst": 200
+    }
+  },
+  "results": [
+    {
+      "runtime": "runsc",
+      "workers": 4,
+      "phase": "saturated",
+      "runs": 120,
+      "infrastructureErrors": 0,
+      "retried": 0,
+      "verdicts": {
+        "WA": 24,
+        "CE": 12,
+        "TLE": 12,
+        "AC": 72
+      },
+      "perMinute": 80.5,
+      "secondsToDrain": 89.4,
+      "waitSeconds": [
+        8.748000000000001,
+        11.05085,
+        11.68908
+      ],
+      "totalSeconds": [
+        11.4635,
+        15.2752,
+        15.581850000000001
+      ],
+      "judgeSeconds": [
+        2.7750000000000004,
+        4.8446,
+        5.25043
+      ],
+      "slowest": {
+        "createdAt": "2026-12-25T15:55:08.565+00:00",
+        "waitSeconds": 10.644,
+        "totalSeconds": 15.922
+      },
+      "primesCpuMs": {
+        "CPP20": [
+          10,
+          10,
+          20,
+          18
+        ],
+        "JAVA": [
+          130,
+          165,
+          170,
+          6
+        ],
+        "PYTHON": [
+          40,
+          40,
+          50,
+          6
+        ]
+      },
+      "queuedAfterK6": 0,
+      "loadBefore": 3.53,
+      "mainsPower": true,
+      "throttleEvents": 0,
+      "k6": "\n\n  █ TOTAL RESULTS \n\n    checks_total.......: 240     2.683005/s\n    checks_succeeded...: 100.00% 240 out of 240\n    checks_failed......: 0.00%   0 out of 240\n\n    ✓ accepted\n    ✓ verdict is the expected one\n\n    CUSTOM\n    submit_to_verdict_seconds......: min=1.643  med=11.489   p(95)=15.3042 p(99)=15.62136 max=15.943\n    wrong_or_missing_verdict.......: 0.00%  0 out of 120\n\n    HTTP\n    http_req_duration..............: min=9.39ms med=857.27ms p(95)=14.64s  p(99)=15.49s   max=15.93s\n      { expected_response:true }...: min=9.39ms med=857.27ms p(95)=14.64s  p(99)=15.49s   max=15.93s\n    http_req_failed................: 0.00%  0 out of 240\n    http_reqs......................: 240    2.683005/s\n\n    EXECUTION\n    iteration_duration.............: min=1.64s  med=11.48s   p(95)=15.3s   p(99)=15.62s   max=15.94s\n    iterations.....................: 120    1.341502/s\n    vus............................: 2      min=2        max=16\n    vus_max........................: 16     min=16       max=16\n\n    NETWORK\n    data_received..................: 579 kB 6.5 kB/s\n    data_sent......................: 84 kB  934 B/s\n\n\n\n"
+    },
+    {
+      "runtime": "runsc",
+      "workers": 2,
+      "phase": "saturated",
+      "runs": 120,
+      "infrastructureErrors": 0,
+      "retried": 0,
+      "verdicts": {
+        "WA": 24,
+        "CE": 12,
+        "TLE": 12,
+        "AC": 72
+      },
+      "perMinute": 61.8,
+      "secondsToDrain": 116.5,
+      "waitSeconds": [
+        13.4665,
+        15.0793,
+        15.41124
+      ],
+      "totalSeconds": [
+        15.527,
+        17.06465,
+        17.55264
+      ],
+      "judgeSeconds": [
+        1.7435,
+        3.00385,
+        3.07205
+      ],
+      "slowest": {
+        "createdAt": "2026-12-25T15:57:00.655+00:00",
+        "waitSeconds": 15.431,
+        "totalSeconds": 17.71
+      },
+      "primesCpuMs": {
+        "CPP20": [
+          10,
+          10,
+          10,
+          18
+        ],
+        "JAVA": [
+          90,
+          135,
+          160,
+          6
+        ],
+        "PYTHON": [
+          20,
+          20,
+          30,
+          6
+        ]
+      },
+      "queuedAfterK6": 0,
+      "loadBefore": 5.9,
+      "mainsPower": true,
+      "throttleEvents": 0,
+      "k6": "\n\n  █ TOTAL RESULTS \n\n    checks_total.......: 240     2.059327/s\n    checks_succeeded...: 100.00% 240 out of 240\n    checks_failed......: 0.00%   0 out of 240\n\n    ✓ accepted\n    ✓ verdict is the expected one\n\n    CUSTOM\n    submit_to_verdict_seconds......: min=0.665    med=15.5425  p(95)=17.0808 p(99)=17.56759 max=17.728\n    wrong_or_missing_verdict.......: 0.00%  0 out of 120\n\n    HTTP\n    http_req_duration..............: min=7.19ms   med=378.18ms p(95)=16.79s  p(99)=17.43s   max=17.71s\n      { expected_response:true }...: min=7.19ms   med=378.18ms p(95)=16.79s  p(99)=17.43s   max=17.71s\n    http_req_failed................: 0.00%  0 out of 240\n    http_reqs......................: 240    2.059327/s\n\n    EXECUTION\n    iteration_duration.............: min=665.34ms med=15.54s   p(95)=17.08s  p(99)=17.56s   max=17.72s\n    iterations.....................: 120    1.029663/s\n    vus............................: 2      min=2        max=16\n    vus_max........................: 16     min=16       max=16\n\n    NETWORK\n    data_received..................: 582 kB 5.0 kB/s\n    data_sent......................: 84 kB  717 B/s\n\n\n\n"
+    },
+    {
+      "runtime": "runsc",
+      "workers": 2,
+      "phase": "steady",
+      "runs": 100,
+      "infrastructureErrors": 0,
+      "retried": 0,
+      "verdicts": {
+        "WA": 20,
+        "CE": 10,
+        "TLE": 10,
+        "AC": 60
+      },
+      "perMinute": 10.1,
+      "secondsToDrain": 595.8,
+      "waitSeconds": [
+        0.147,
+        0.264,
+        0.2681400000000001
+      ],
+      "totalSeconds": [
+        2.01,
+        3.33475,
+        3.48328
+      ],
+      "judgeSeconds": [
+        1.819,
+        3.1747,
+        3.29507
+      ],
+      "slowest": {
+        "createdAt": "2026-12-25T16:06:05.644+00:00",
+        "waitSeconds": 0.216,
+        "totalSeconds": 3.511
+      },
+      "primesCpuMs": {
+        "CPP20": [
+          10,
+          10,
+          20,
+          15
+        ],
+        "JAVA": [
+          90,
+          110,
+          160,
+          5
+        ],
+        "PYTHON": [
+          20,
+          30,
+          30,
+          5
+        ]
+      },
+      "queuedAfterK6": 0,
+      "loadBefore": 4.33,
+      "mainsPower": true,
+      "throttleEvents": 0,
+      "k6": "\n\n  █ TOTAL RESULTS \n\n    checks_total.......: 200     0.333333/s\n    checks_succeeded...: 100.00% 200 out of 200\n    checks_failed......: 0.00%   0 out of 200\n\n    ✓ accepted\n    ✓ verdict is the expected one\n\n    CUSTOM\n    submit_to_verdict_seconds......: min=0.572    med=2.0455   p(95)=3.37085 p(99)=3.51929 max=3.548\n    wrong_or_missing_verdict.......: 0.00%  0 out of 100\n\n    HTTP\n    http_req_duration..............: min=6.44ms   med=288.07ms p(95)=3.19s   p(99)=3.44s   max=3.52s\n      { expected_response:true }...: min=6.44ms   med=288.07ms p(95)=3.19s   p(99)=3.44s   max=3.52s\n    http_req_failed................: 0.00%  0 out of 200\n    http_reqs......................: 200    0.333333/s\n\n    EXECUTION\n    iteration_duration.............: min=572.88ms med=2.04s    p(95)=3.37s   p(99)=3.52s   max=3.54s\n    iterations.....................: 100    0.166667/s\n    vus............................: 0      min=0        max=1 \n    vus_max........................: 40     min=40       max=40\n\n    NETWORK\n    data_received..................: 553 kB 922 B/s\n    data_sent......................: 118 kB 197 B/s\n\n\n\n"
+    },
+    {
+      "runtime": "runsc",
+      "workers": 1,
+      "phase": "saturated",
+      "runs": 120,
+      "infrastructureErrors": 0,
+      "retried": 0,
+      "verdicts": {
+        "WA": 24,
+        "CE": 12,
+        "TLE": 12,
+        "AC": 72
+      },
+      "perMinute": 29.2,
+      "secondsToDrain": 246.4,
+      "waitSeconds": [
+        30.117,
+        33.1453,
+        36.416290000000004
+      ],
+      "totalSeconds": [
+        32.066,
+        35.3154,
+        38.186330000000005
+      ],
+      "judgeSeconds": [
+        1.796,
+        3.1068,
+        3.834150000000002
+      ],
+      "slowest": {
+        "createdAt": "2026-12-25T16:09:21.903+00:00",
+        "waitSeconds": 37.603,
+        "totalSeconds": 39.287
+      },
+      "primesCpuMs": {
+        "CPP20": [
+          10,
+          10,
+          20,
+          18
+        ],
+        "JAVA": [
+          70,
+          90,
+          150,
+          6
+        ],
+        "PYTHON": [
+          20,
+          30,
+          30,
+          6
+        ]
+      },
+      "queuedAfterK6": 0,
+      "loadBefore": 1.32,
+      "mainsPower": true,
+      "throttleEvents": 0,
+      "k6": "\n\n  █ TOTAL RESULTS \n\n    checks_total.......: 240     0.973754/s\n    checks_succeeded...: 100.00% 240 out of 240\n    checks_failed......: 0.00%   0 out of 240\n\n    ✓ accepted\n    ✓ verdict is the expected one\n\n    CUSTOM\n    submit_to_verdict_seconds......: min=3.15   med=32.0795 p(95)=35.3421 p(99)=38.22376 max=39.307\n    wrong_or_missing_verdict.......: 0.00%  0 out of 120\n\n    HTTP\n    http_req_duration..............: min=5.39ms med=1.59s   p(95)=34.58s  p(99)=37.68s   max=39.29s\n      { expected_response:true }...: min=5.39ms med=1.59s   p(95)=34.58s  p(99)=37.68s   max=39.29s\n    http_req_failed................: 0.00%  0 out of 240\n    http_reqs......................: 240    0.973754/s\n\n    EXECUTION\n    iteration_duration.............: min=3.15s  med=32.07s  p(95)=35.34s  p(99)=38.22s   max=39.3s \n    iterations.....................: 120    0.486877/s\n    vus............................: 1      min=1        max=16\n    vus_max........................: 16     min=16       max=16\n\n    NETWORK\n    data_received..................: 589 kB 2.4 kB/s\n    data_sent......................: 83 kB  338 B/s\n\n\n\n"
+    }
+  ]
+}

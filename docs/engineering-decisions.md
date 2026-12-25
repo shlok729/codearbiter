@@ -260,12 +260,51 @@ Numbers behind these are in `debugging-log.md` (2026-12-24).
 **Why:** its polling counted towards the program. Under gVisor an idle program reached a 200 ms limit on CPU time.
 **Cost:** one more clock read per check.
 
+## M6 implementation choices
+
+### D56. Two time limits on database queries in the API
+**Why:** PostgreSQL's `statement_timeout` (15 s) stops slow statements. It does nothing when the server itself hangs: with the server frozen, a query with a 2 s limit was still waiting after 12 s. The driver therefore also stops waiting after 20 s. Both give 503.
+**Alternative:** only `statement_timeout`, as first planned.
+**Cost:** a large rejudge must fit into 15 s as well. Workers and the publisher have no limits, because they move large tests and rely on leases.
+
+### D57. No `flush_interval` for event streams in Caddy
+**Why:** Caddy already passes `text/event-stream` on at once. Its documentation says that `flush_interval -1` also keeps the request to the API open after the browser leaves, so closed tabs would use up a user's streams. The smoke test checks both.
+**Cost:** none known.
+
+### D58. Metrics have ports of their own
+**Why:** a mistake in the proxy configuration cannot publish them. They listen on loopback by default, and on an internal Docker network in production.
+**Alternative:** `/metrics` on the API's port, blocked in the proxy.
+**Cost:** one more port for each process.
+
+### D59. `@prometheus-io/client` instead of `prom-client`
+**Why:** npm marks `prom-client` as deprecated and names this package, published by the Prometheus project, as its replacement (checked 2026-12-25).
+**Cost:** it is at version 0.16, so updates may change its API.
+
+### D60. Verdict counters are kept in each process
+**Why:** cheap, and enough for rates. They are incremented only after the verdict is stored.
+**Alternative:** counting in PostgreSQL at every scrape, which is exact but slows down as history grows.
+**Cost:** a process killed between the two loses a count.
+
+### D61. One `Dockerfile` with four targets
+**Why:** the images share most stages. Node does not run TypeScript below `node_modules`, so `pnpm deploy`, which copies workspace packages there, cannot be used with D20.
+**Cost:** the server images delete the Prisma CLI's packages by name. A new one would make them larger, not broken.
+
+### D62. The proxy listens on IPv4 only
+**Why:** Docker can hide IPv6 clients behind one address of its own, and they would share one rate limit.
+**Cost:** no IPv6 visitors. Supporting them also needs limits by network, since one client can use many addresses.
+
+### D63. A backup is restored into a new database only
+**Why:** a restore under pressure must not be able to destroy what is left.
+**Cost:** switching over means changing `POSTGRES_DB`, and removing the old database by hand.
+
 ## Not yet verified
 
 | Assumption | Checked in |
 |---|---|
-| Timings stay stable for memory-heavy programs and on a busy host | M6 |
-| Language allowances fit the production host (measured on one laptop) | M6 |
+| Why a busy judge measures up to twice the CPU time (`benchmarks.md`). Timings are **not** stable on a busy host | Open |
+| Timings stay stable for memory-heavy programs | Open |
+| Language allowances fit the production host (measured on one laptop) | First server |
+| Certificates, firewall rules and off-host backups work as documented | First server |
 | A program cannot hide CPU time by sleeping around gVisor's 10 ms ticks | Open |
 | gVisor's `--signal-unkillable-policy=linux` works as a second layer | Open |
 | The CI workflow passes on GitHub (its commands pass locally) | First push |

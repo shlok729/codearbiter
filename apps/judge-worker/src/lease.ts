@@ -23,6 +23,7 @@ export function guardLease(
   lease: Lease,
   leaseMs: number,
   logger: Logger,
+  onRefused: () => void,
 ): LeaseGuard {
   const lost = new AbortController();
   const lose = (reason: string) => {
@@ -47,7 +48,10 @@ export function guardLease(
       .then((owned) => {
         if (stopped) return;
         if (owned) extend(sentAt);
-        else lose('another worker may own the run');
+        else {
+          onRefused();
+          lose('another worker may own the run');
+        }
       })
       .catch((error: unknown) => {
         logger.warn({ err: error }, 'cannot renew the lease');
@@ -62,6 +66,7 @@ export function guardLease(
     signal: lost.signal,
     require: async (write) => {
       if (await write) return;
+      onRefused();
       lose('a write was refused');
       lost.signal.throwIfAborted();
     },

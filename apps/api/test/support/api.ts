@@ -9,6 +9,7 @@ import { Writable } from 'node:stream';
 import { createApp } from '../../src/app.ts';
 import { loadConfig } from '../../src/config.ts';
 import { createLogger } from '../../src/logger.ts';
+import { createMetrics, type Metrics } from '../../src/metrics.ts';
 import { createRedis } from '../../src/redis.ts';
 import { createSubmissionUpdates, type SubmissionUpdates } from '../../src/updates.ts';
 
@@ -82,6 +83,7 @@ export interface Api {
   db: Database;
   redis: Redis | null;
   updates: SubmissionUpdates;
+  metrics: Metrics;
   /** Every line the API logged. */
   logs: string[];
   client(): Client;
@@ -112,10 +114,15 @@ export async function startApi(
       },
     }),
   );
-  const db = createDatabase({ url: config.DATABASE_URL });
+  const db = createDatabase({
+    url: config.DATABASE_URL,
+    statementTimeoutMs: config.DB_STATEMENT_TIMEOUT_MS,
+    queryTimeoutMs: config.DB_QUERY_TIMEOUT_MS,
+  });
   const redis = config.REDIS_URL ? createRedis(config.REDIS_URL, logger) : null;
   const updates = createSubmissionUpdates(config.REDIS_URL, logger);
-  const app = createApp({ config, db, redis, logger, updates });
+  const metrics = createMetrics();
+  const app = createApp({ config, db, redis, logger, updates, metrics });
   const server = await new Promise<Server>((resolve) => {
     const listening = app.listen(0, '127.0.0.1', () => {
       resolve(listening);
@@ -129,6 +136,7 @@ export async function startApi(
     db,
     redis,
     updates,
+    metrics,
     logs,
     client: () => new Client(base),
     close: async () => {

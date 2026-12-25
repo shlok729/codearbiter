@@ -13,8 +13,9 @@ const shared = {
   DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
   REDIS_URL: z.url({ protocol: /^rediss?$/ }),
   LOG_LEVEL: z.enum(['silent', 'error', 'warn', 'info', 'debug']).default('info'),
-  /** Serves /healthz on 127.0.0.1. Off when unset. */
+  /** Serves /healthz and /metrics. Off when unset. Never expose it publicly. */
   HEALTH_PORT: z.coerce.number().int().min(1).max(65_535).optional(),
+  HEALTH_HOST: z.string().default('127.0.0.1'),
   HEARTBEAT_INTERVAL_MS: count(5000),
   /** Delay before the first infrastructure retry. Doubles with each attempt. */
   RETRY_BASE_MS: count(5000),

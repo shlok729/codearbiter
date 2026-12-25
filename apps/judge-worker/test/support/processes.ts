@@ -81,6 +81,19 @@ export class Process {
   }
 }
 
+/** The value of each series on a metrics page, by its full name with labels. */
+export async function scrape(port: string): Promise<Map<string, number>> {
+  const reply = await fetch(`http://127.0.0.1:${port}/metrics`);
+  if (!reply.ok) throw new Error(`metrics answered ${reply.status}`);
+  const lines = (await reply.text()).split('\n').filter((line) => line && !line.startsWith('#'));
+  return new Map(
+    lines.map((line) => {
+      const end = line.lastIndexOf(' ');
+      return [line.slice(0, end), Number(line.slice(end + 1))];
+    }),
+  );
+}
+
 /** Polls until `check` gives something truthy, and returns it. */
 export async function until<T>(
   what: string,

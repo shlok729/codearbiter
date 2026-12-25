@@ -1,0 +1,206 @@
+# Production on one VPS. See docs/deployment.md.
+#   docker compose --env-file .env.prod -f docker-compose.prod.yml up -d
+# Only Caddy is reachable from outside.
+name: codearbiter-prod
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: 10m, max-file: '5' }
+
+# What every process of ours has in common.
+x-app: &app
+  restart: unless-stopped
+  init: true
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ['no-new-privileges:true']
+  cpuset: ${APP_CPUSET:?CPUs for everything except sandboxes}
+  logging: *logging
+
+x-stores: &stores
+  DATABASE_URL: postgresql://${POSTGRES_USER:?}:${POSTGRES_PASSWORD:?}@postgres:5432/${POSTGRES_DB:?}
+  REDIS_URL: redis://:${REDIS_PASSWORD:?}@redis:6379
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+
+x-needs-stores: &needs-stores
+  migrate: { condition: service_completed_successfully }
+  redis: { condition: service_healthy }
+
+services:
+  caddy:
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    restart: unless-stopped
+    environment:
+      SITE_HOST: ${SITE_HOST:?the public host name}
+    # IPv4 only. Docker can hide IPv6 clients behind one address of its own, and
+    # they would then share a rate limit.
+    ports:
+      - '${PUBLIC_ADDRESS:-0.0.0.0}:${HTTP_PORT:-80}:80'
+      - '${PUBLIC_ADDRESS:-0.0.0.0}:${HTTPS_PORT:-443}:443'
+      - '${PUBLIC_ADDRESS:-0.0.0.0}:${HTTPS_PORT:-443}:443/udp'
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    networks: [public, app]
+    cpuset: ${APP_CPUSET}
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ['no-new-privileges:true']
+    logging: *logging
+    depends_on:
+      api: { condition: service_healthy }
+      web: { condition: service_healthy }
+
+  web:
+    <<: *app
+    image: codearbiter/web:${IMAGE_TAG:-latest}
+    environment:
+      API_URL: http://api:4000
+    networks: [app]
+    healthcheck:
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:3000/login').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_interval: 1s
+      start_period: 30s
+    depends_on:
+      api: { condition: service_healthy }
+
+  api:
+    <<: *app
+    image: codearbiter/api:${IMAGE_TAG:-latest}
+    environment:
+      <<: *stores
+      APP_ORIGIN: ${APP_ORIGIN:-https://${SITE_HOST}}
+      API_HOST: 0.0.0.0
+      # On networks of this file only. Caddy has no route to it.
+      METRICS_HOST: 0.0.0.0
+      METRICS_PORT: 9464
+      COOKIE_SECURE: 'true'
+      REGISTRATION_ENABLED: ${REGISTRATION_ENABLED:-false}
+      TRUSTED_PROXY_HOPS: 1
+      SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-168}
+      RATE_LIMIT_AUTH_IP_PER_MINUTE: ${RATE_LIMIT_AUTH_IP_PER_MINUTE:-30}
+      RATE_LIMIT_AUTH_ACCOUNT_PER_MINUTE: ${RATE_LIMIT_AUTH_ACCOUNT_PER_MINUTE:-10}
+      RATE_LIMIT_SUBMISSIONS_PER_MINUTE: ${RATE_LIMIT_SUBMISSIONS_PER_MINUTE:-10}
+    networks: [app, data]
+    healthcheck:
+      # Not /readyz: restarting the API does not help while PostgreSQL is away.
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:4000/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_interval: 1s
+      start_period: 30s
+    depends_on: *needs-stores
+
+  publisher:
+    <<: *app
+    image: codearbiter/judge-worker:${IMAGE_TAG:-latest}
+    command: [node, src/publisher.ts]
+    environment:
+      <<: *stores
+      HEALTH_HOST: 0.0.0.0
+      HEALTH_PORT: 9464
+    networks: [data]
+    depends_on: *needs-stores
+
+  # The only service with the Docker socket, which is equivalent to root on the host.
+  judge-worker:
+    <<: *app
+    image: codearbiter/judge-worker:${IMAGE_TAG:-latest}
+    environment:
+      <<: *stores
+      HEALTH_HOST: 0.0.0.0
+      HEALTH_PORT: 9464
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-1}
+      SANDBOX_RUNTIME: runsc
+      SANDBOX_IMAGE_CPP20: codearbiter/sandbox-cpp:dev
+      SANDBOX_IMAGE_JAVA: codearbiter/sandbox-java:dev
+      SANDBOX_IMAGE_PYTHON: codearbiter/sandbox-python:dev
+      # `cpuset` pins only this process. Sandboxes are containers of their own.
+      JUDGE_CPUSET: ${JUDGE_CPUSET:?CPUs for sandboxes}
+      JUDGE_JOB_ROOT: ${JUDGE_JOB_ROOT:?an absolute path on the host}
+    group_add: ['${DOCKER_GID:?the group of /var/run/docker.sock}']
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      # The daemon mounts job files by their host path, so both paths must be equal.
+      - type: bind
+        source: ${JUDGE_JOB_ROOT}
+        target: ${JUDGE_JOB_ROOT}
+        bind: { create_host_path: false }
+    networks: [data]
+    # Longer than the worker's own limit of 35 s, so that it can give its runs back.
+    stop_grace_period: 45s
+    deploy: { replicas: '${JUDGE_WORKERS:-1}' }
+    depends_on: *needs-stores
+
+  # Runs once. Also creates the first admin (docs/deployment.md).
+  migrate:
+    <<: *app
+    image: codearbiter/migrate:${IMAGE_TAG:-latest}
+    restart: 'no'
+    environment:
+      <<: *stores
+      HOME: /tmp
+    networks: [data]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      # PostgreSQL 18 declares its volume here, not at .../data.
+      - postgres-data:/var/lib/postgresql
+    networks: [data]
+    cpuset: ${APP_CPUSET}
+    shm_size: 128mb
+    stop_grace_period: 60s
+    logging: *logging
+    healthcheck:
+      # TCP, because the temporary server used during first start has only a socket.
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # Holds only state that can be rebuilt, so it is not backed up.
+  redis:
+    image: redis:8.12-alpine
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    command:
+      - sh
+      - -c
+      - >-
+        exec docker-entrypoint.sh redis-server --requirepass "$$REDIS_PASSWORD"
+        --appendonly yes --maxmemory-policy noeviction
+    volumes:
+      - redis-data:/data
+    networks: [data]
+    cpuset: ${APP_CPUSET}
+    logging: *logging
+    healthcheck:
+      test: ['CMD-SHELL', 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+networks:
+  public:
+  # Internal networks have no way in or out of the host.
+  app: { internal: true }
+  data: { internal: true }
+
+volumes:
+  caddy-data:
+  postgres-data:
+  redis-data:

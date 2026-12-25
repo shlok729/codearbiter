@@ -96,7 +96,7 @@ It also prunes expired sessions and old outbox events.
 | Worker crashes mid-run | The lease expires, then the reaper re-dispatches |
 | Worker stalls, then resumes | Its token is stale, so its writes affect no rows |
 | Redis loses all data | Queued runs are re-dispatched by the reaper |
-| PostgreSQL is unavailable | The API returns 503; workers cannot renew leases, so they abort. Their runs are judged again later |
+| PostgreSQL is unavailable or hangs | The API returns 503, after 20 s if it hangs; workers cannot renew leases, so they abort. Their runs are judged again later |
 | Docker is unavailable | Infrastructure retry, then IE |
 
 BullMQ requires Redis to use `maxmemory-policy=noeviction`. AOF persistence reduces recovery work but is not needed for correctness.
@@ -118,12 +118,12 @@ The proxy must not buffer or compress the event stream.
 
 ## Deployment (v1)
 
-One VPS runs everything with Docker Compose.
+One VPS runs everything with Docker Compose. Steps are in `deployment.md`.
 
 - **The worker's Docker access is equivalent to root on the host.** A worker compromise is a host compromise. Only the worker gets the socket.
 - **A sandbox escape would expose the database too.** So gVisor is required in production, the VPS hosts nothing else, and backups are stored elsewhere.
 - PostgreSQL, Redis and metrics endpoints are not reachable from the internet.
-- CPUs are split between judging and other services, so web load does not distort timings.
+- CPUs are split between judging (`JUDGE_CPUSET`) and other services (Compose `cpuset`). Sandboxes are not children of the worker's container, so its `cpuset` does not apply to them.
 - If the worker runs in a container, its job directory must be mounted at the same path as on the host. The Docker daemon resolves bind mounts using host paths.
 
 - The runner drives Docker through its CLI, not the Engine API (D21), so the worker's image needs the `docker` client.
@@ -135,5 +135,12 @@ Workers need only PostgreSQL, Redis and Docker addresses, so moving them to anot
 
 - **Logs:** pino JSON with `requestId`, `submissionId`, `judgeRunId` and `attempt`. No source code, test data or credentials. Database errors are logged by code only, because their messages can quote whole rows.
 - **Status:** workers and publishers write heartbeats to Redis, which expire. `GET /admin/status` shows them with counts from PostgreSQL. Each process can also serve `/healthz` on `127.0.0.1` (`HEALTH_PORT`).
-- **Metrics (M6):** queue depth, oldest pending outbox event, time to verdict, compile and container start durations, verdict counts, infrastructure retries, reaped leases, fenced-off writes.
-- Basic logs arrive with each component. Prometheus and Grafana arrive in M6.
+- **Metrics:** Prometheus scrapes each process on an internal port. Names start with `codearbiter_`. `docker-compose.observability.yml` adds Prometheus, Grafana and a dashboard.
+
+| Process | Metrics |
+|---|---|
+| API | `http_request_duration_seconds` by route pattern, `http_errors_total`, `rate_limited_total`, `event_streams` |
+| Worker | `verdicts_total`, `time_to_verdict_seconds`, `queue_wait_seconds`, `sandbox_start_seconds`, `sandbox_execute_seconds`, `active_runs`, `worker_capacity`, `infrastructure_failures_total`, `fenced_writes_total` |
+| Publisher | `outbox_events`, `outbox_oldest_due_seconds`, `unfinished_runs`, `queue_jobs`, `reaped_leases_total`, `recovered_jobs_total`, and the verdict metrics for runs that the reaper ends as IE |
+
+Labels never hold IDs, addresses or anything else a client chose. Counters start at zero with each process and are only for watching. PostgreSQL has the exact history. A verdict is counted after it is stored.

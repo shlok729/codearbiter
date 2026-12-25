@@ -24,7 +24,20 @@ export interface Lease {
   leaseToken: bigint;
 }
 
-export interface ClaimedRun extends Lease {
+/** What metrics need to know about a run. */
+export interface RunFacts {
+  language: Language;
+  rejudge: boolean;
+  /** Time since the run was created, on the database clock. */
+  ageMs: number;
+}
+
+const RUN_FACTS = Prisma.sql`
+  (SELECT s.language FROM submissions s WHERE s.id = submission_id) AS language,
+  rejudge_batch_id IS NOT NULL AS rejudge,
+  (extract(epoch FROM clock_timestamp() - created_at) * 1000)::float8 AS "ageMs"`;
+
+export interface ClaimedRun extends Lease, RunFacts {
   submissionId: string;
   attempt: number;
   maxAttempts: number;
@@ -48,7 +61,7 @@ export async function claimRun(
       WHERE id = ${judgeRunId}::uuid AND status <> 'COMPLETED' AND attempt < max_attempts
         AND (processing_lease_until IS NULL OR processing_lease_until < now())
       RETURNING id AS "judgeRunId", lease_token AS "leaseToken", submission_id AS "submissionId",
-                attempt, max_attempts AS "maxAttempts"`;
+                attempt, max_attempts AS "maxAttempts", ${RUN_FACTS}`;
     if (!run) return null;
     await clearResults(tx, judgeRunId);
     return run;
@@ -189,14 +202,14 @@ async function clearResults(tx: Transaction, judgeRunId: string): Promise<void> 
 }
 
 /** What happened to a run that could not be judged. */
-export interface SettledRun {
+export interface SettledRun extends RunFacts {
   judgeRunId: string;
   submissionId: string;
   attempt: number;
   outcome: 'requeued' | 'failed';
 }
 
-interface LockedRun {
+interface LockedRun extends RunFacts {
   judgeRunId: string;
   submissionId: string;
   attempt: number;
@@ -204,7 +217,8 @@ interface LockedRun {
 }
 
 const LOCKED_FIELDS = Prisma.sql`
-  id AS "judgeRunId", submission_id AS "submissionId", attempt, max_attempts AS "maxAttempts"`;
+  id AS "judgeRunId", submission_id AS "submissionId", attempt, max_attempts AS "maxAttempts",
+  ${RUN_FACTS}`;
 
 /** Exponential, with jitter so that many failed runs do not return together. */
 export function backoffMs(attempt: number, baseMs: number): number {
@@ -222,20 +236,21 @@ async function settle(
   run: LockedRun,
   { retryBaseMs, error }: { retryBaseMs: number; error: string },
 ): Promise<SettledRun> {
-  const { judgeRunId, submissionId, attempt } = run;
+  const { maxAttempts, ...settled } = run;
+  const { judgeRunId, attempt } = run;
   await clearResults(tx, judgeRunId);
-  if (attempt >= run.maxAttempts) {
+  if (attempt >= maxAttempts) {
     await tx.$executeRaw`
       UPDATE judge_runs
       SET status = 'COMPLETED', verdict = 'IE', processing_lease_until = NULL,
           lease_token = lease_token + 1, completed_at = now()
       WHERE id = ${judgeRunId}::uuid`;
     await updateCurrentRun(tx, judgeRunId);
-    return { judgeRunId, submissionId, attempt, outcome: 'failed' };
+    return { ...settled, outcome: 'failed' };
   }
   await requeue(tx, judgeRunId, attempt);
   await insertDispatchEvent(tx, judgeRunId, { delayMs: backoffMs(attempt, retryBaseMs), error });
-  return { judgeRunId, submissionId, attempt, outcome: 'requeued' };
+  return { ...settled, outcome: 'requeued' };
 }
 
 async function requeue(tx: Transaction, judgeRunId: string, attempt: number): Promise<void> {

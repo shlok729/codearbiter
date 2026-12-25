@@ -10,6 +10,13 @@ const Environment = z.object({
   APP_ORIGIN: z.url({ protocol: /^https?$/ }).transform((value) => new URL(value).origin),
   API_HOST: z.string().default('127.0.0.1'),
   API_PORT: z.coerce.number().int().min(0).max(65_535).default(4000),
+  /** Serves /metrics on a port of its own, which no proxy may route to. Off when unset. */
+  METRICS_PORT: z.coerce.number().int().min(1).max(65_535).optional(),
+  METRICS_HOST: z.string().default('127.0.0.1'),
+  /** Longest a statement may run, enforced by PostgreSQL. */
+  DB_STATEMENT_TIMEOUT_MS: count(15_000),
+  /** Longest to wait for PostgreSQL to answer, in case it hangs. */
+  DB_QUERY_TIMEOUT_MS: count(20_000),
   /** Turn off only for local development over plain HTTP. */
   COOKIE_SECURE: Flag.default(true),
   /** Public registration stays off until the M5 isolation tests pass. */
@@ -28,6 +35,9 @@ const Environment = z.object({
   /** Streams end after this, so that a browser reconnects and is authenticated again. */
   SSE_MAX_DURATION_MS: count(900_000),
   LOG_LEVEL: z.enum(['silent', 'error', 'warn', 'info', 'debug']).default('info'),
+}).refine((env) => env.DB_QUERY_TIMEOUT_MS > env.DB_STATEMENT_TIMEOUT_MS, {
+  path: ['DB_QUERY_TIMEOUT_MS'],
+  error: 'must be longer than DB_STATEMENT_TIMEOUT_MS',
 });
 
 export type Config = z.infer<typeof Environment>;
