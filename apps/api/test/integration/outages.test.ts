@@ -141,7 +141,10 @@ describe('without PostgreSQL', () => {
     try {
       const url = `postgresql://postgres:${secret}@127.0.0.1:${postgres.port}/postgres`;
       migrate(url);
-      const api = await startApi({ REDIS_URL: redisUrl }, url);
+      const api = await startApi(
+        { REDIS_URL: redisUrl, DB_STATEMENT_TIMEOUT_MS: '1000', DB_QUERY_TIMEOUT_MS: '1500' },
+        url,
+      );
       await until(async () => (await readiness(api)).status === 'ok');
       const user = await signUp(api);
 
@@ -164,6 +167,23 @@ describe('without PostgreSQL', () => {
 
       docker('start', postgres.id);
       await waitUntilReady(postgres.id, PG_READY);
+      await until(async () => (await readiness(api)).status === 'ok');
+      expect((await user.get('/api/v1/auth/me')).status).toBe(200);
+
+      // A server that accepts connections and then says nothing.
+      docker('pause', postgres.id);
+      const started = Date.now();
+      const replies = await Promise.all([
+        api.client().get('/api/v1/problems'),
+        user.get('/api/v1/auth/me'),
+        submit(user, randomUUID()),
+      ]);
+      const waitedMs = Date.now() - started;
+      docker('unpause', postgres.id);
+      for (const reply of replies) {
+        expect([reply.status, reply.body.error.code]).toEqual([503, 'SERVICE_UNAVAILABLE']);
+      }
+      expect(waitedMs).toBeLessThan(6000);
       await until(async () => (await readiness(api)).status === 'ok');
       expect((await user.get('/api/v1/auth/me')).status).toBe(200);
       await api.close();

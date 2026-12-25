@@ -175,8 +175,7 @@ All routes require the `ADMIN` role and are under `/admin`.
 |---|---|
 | `GET /healthz` | Process is running |
 | `GET /readyz` | `{ status, postgres, redis }`. 503 if PostgreSQL is unreachable. A Redis outage, or no Redis, is 200 with status `degraded` |
-| `GET /metrics` | Prometheus metrics (M6) |
 
-These are outside `/api/v1` and are not exposed by the public proxy.
+These are outside `/api/v1` and are not exposed by the public proxy. `GET /metrics` is served on a separate port (`METRICS_PORT`), and is off by default.
 
 Submissions need only PostgreSQL. If Redis is down, `POST /submissions` still succeeds and the outbox publishes later. Rate limiting then falls back to a stricter in-memory limit.

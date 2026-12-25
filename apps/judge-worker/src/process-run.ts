@@ -14,6 +14,7 @@ import { effectiveLimits, InfrastructureError, judge, type RunnerConfig } from '
 import type { WorkerConfig } from './config.ts';
 import { guardLease, type LeaseGuard } from './lease.ts';
 import type { Logger } from './logger.ts';
+import type { WorkerMetrics } from './metrics.ts';
 import type { SendHint } from './redis.ts';
 
 const MAX_STDOUT_EXCERPT_BYTES = 4 * 1024;
@@ -23,6 +24,7 @@ export interface JudgeContext {
   db: Database;
   logger: Logger;
   hint: SendHint;
+  metrics: WorkerMetrics;
   runner: RunnerConfig;
   /** Aborted when a stopping worker has waited long enough. */
   giveUp: AbortSignal;
@@ -34,7 +36,7 @@ export interface JudgeContext {
  * once.
  */
 export async function processRun(context: JudgeContext, judgeRunId: string): Promise<void> {
-  const { config, db, hint } = context;
+  const { config, db, hint, metrics } = context;
   const run = await claimRun(db, {
     judgeRunId,
     workerId: config.WORKER_ID,
@@ -44,14 +46,19 @@ export async function processRun(context: JudgeContext, judgeRunId: string): Pro
     context.logger.info({ judgeRunId }, 'run is finished or owned by another worker');
     return;
   }
+  const claimedAt = performance.now();
+  metrics.claimed(run);
   const { submissionId, attempt } = run;
   const logger = context.logger.child({ submissionId, judgeRunId, attempt });
   logger.info('run claimed');
   hint(submissionId);
 
-  const guard = guardLease(db, run, config.LEASE_MS, logger);
+  const guard = guardLease(db, run, config.LEASE_MS, logger, () => {
+    metrics.fencedWrites.inc();
+  });
   try {
     const verdict = await judgeRun(context, run, guard);
+    metrics.completed(run, verdict, run.ageMs + performance.now() - claimedAt);
     logger.info({ verdict }, 'run completed');
   } catch (error) {
     // Nothing may be written without the lease.
@@ -69,7 +76,7 @@ export async function processRun(context: JudgeContext, judgeRunId: string): Pro
 }
 
 async function judgeRun(context: JudgeContext, run: ClaimedRun, guard: LeaseGuard) {
-  const { db, hint, runner } = context;
+  const { db, hint, metrics, runner } = context;
   const { judgeRunId, submissionId } = run;
   const input = await loadJudgeInput(db, judgeRunId);
 
@@ -98,6 +105,10 @@ async function judgeRun(context: JudgeContext, run: ClaimedRun, guard: LeaseGuar
         );
         hint(submissionId);
       },
+      container: ({ stage, startMs, executeMs }) => {
+        metrics.sandboxStart.observe({ stage }, startMs / 1000);
+        metrics.sandboxExecute.observe({ stage, language: input.language }, executeMs / 1000);
+      },
     },
   );
 
@@ -122,9 +133,10 @@ async function judgeRun(context: JudgeContext, run: ClaimedRun, guard: LeaseGuar
 
 /** The run was not judged, which is never the user's fault. */
 async function giveBack(context: JudgeContext, run: ClaimedRun, error: unknown, logger: Logger) {
-  const { config, db } = context;
+  const { config, db, metrics } = context;
   if (context.giveUp.aborted) {
     const released = await releaseRun(db, run);
+    if (!released) metrics.fencedWrites.inc();
     logger.info({ released }, 'shutting down, run released');
     return;
   }
@@ -134,5 +146,7 @@ async function giveBack(context: JudgeContext, run: ClaimedRun, error: unknown, 
     retryBaseMs: config.RETRY_BASE_MS,
     error: error instanceof InfrastructureError ? error.message.slice(0, 500) : 'unexpected error',
   });
+  if (settled) metrics.settled(settled);
+  else metrics.fencedWrites.inc();
   logger.warn({ outcome: settled?.outcome ?? 'lease lost' }, 'run not judged');
 }

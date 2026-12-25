@@ -27,6 +27,20 @@ Lesson:
 
 ## Entries
 
+## 2026-12-25: the dashboard could not see the first event of any kind
+
+Milestone: M6
+Component: metrics of every process
+
+Symptom: after several submissions, the "Verdicts per minute" panel showed 0 and the latency panels were empty. The smoke test passed, because it asked Prometheus for the counters themselves.
+Reproduction: start the stack, submit a few programs and open the dashboard.
+Evidence: `codearbiter_verdicts_total{language="JAVA",verdict="AC"}` over 4 minutes: `1, 1, 1, 1, 1, 1`. There is no 0 before the first 1.
+Root cause: confirmed. The client library creates a labelled series at its first event, so it is born as 1. `rate()` and `increase()` need a change between two samples and see none. For rare events, such as a run that fails for good, the panel would nearly always have stayed empty.
+Fix: every process creates all series with known labels at 0 when it starts. The routes and statuses of HTTP requests are not known in advance, so the first request of each kind is still missing from the request rate.
+Alternatives considered: `created` timestamps, which need another exposition format and an experimental Prometheus feature.
+Regression test: "start at zero, so that Prometheus sees the first event" in `apps/judge-worker`, and the dashboard's own query in `pnpm test:smoke`.
+Lesson: look at the dashboard, not only at the metrics behind it.
+
 ## 2026-12-24: gVisor measurement experiment
 
 Milestone: M5

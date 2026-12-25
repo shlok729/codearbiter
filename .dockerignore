@@ -1,0 +1,20 @@
+# Only sources belong in an image: no secrets, history, local builds or notes.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!tsconfig.base.json
+!apps
+!packages
+!docker
+
+**/node_modules
+**/.next
+**/generated
+**/test
+**/e2e
+**/test-results
+**/playwright-report
+**/*.tsbuildinfo
+**/.env*
+**/*.md

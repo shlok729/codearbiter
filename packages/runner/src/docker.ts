@@ -40,6 +40,15 @@ export interface ContainerResult {
   stdout: Buffer;
 }
 
+/** Where the time of one container went. */
+export interface ContainerTiming {
+  stage: 'compile' | 'run';
+  /** Creating and starting it, and collecting its output. Not removing it. */
+  startMs: number;
+  /** The compiler or program itself, by the supervisor's clock. */
+  executeMs: number;
+}
+
 export function buildCreateArguments(name: string, spec: ContainerSpec): string[] {
   const { limits } = spec;
   const applied = applyLimits(spec.runtime, limits);
@@ -211,8 +220,10 @@ export async function findImageId(image: string): Promise<string | null> {
 export async function runContainer(
   spec: ContainerSpec,
   signal?: AbortSignal,
+  onTiming?: (timing: ContainerTiming) => void,
 ): Promise<ContainerResult> {
   signal?.throwIfAborted();
+  const startedAt = performance.now();
   const name = `arbiter-${randomUUID()}`;
   const deadline = { passed: false };
   let removal: Promise<void> | undefined;
@@ -247,7 +258,13 @@ export async function runContainer(
     signal?.throwIfAborted();
     if (deadline.passed) throw new InfrastructureError('the supervisor missed the host deadline');
 
-    return await interpret(name, spec.runtime, finished);
+    const totalMs = performance.now() - startedAt;
+    const result = await interpret(name, spec.runtime, finished);
+    if (result.report) {
+      const executeMs = result.report.wallTimeUs / 1000;
+      onTiming?.({ stage: spec.mode, startMs: Math.max(totalMs - executeMs, 0), executeMs });
+    }
+    return result;
   } finally {
     stop();
     await removal;

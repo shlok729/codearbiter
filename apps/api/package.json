@@ -12,6 +12,7 @@
   "dependencies": {
     "@codearbiter/database": "workspace:*",
     "@codearbiter/shared": "workspace:*",
+    "@prometheus-io/client": "0.16.1",
     "cookie": "2.0.2",
     "express": "5.3.0",
     "ioredis": "6.2.0",

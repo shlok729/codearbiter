@@ -17,6 +17,7 @@ const ECHO = '#include <cstdio>\nint main(){int n; scanf("%d",&n); printf("%d\\n
 describe('following a run', () => {
   it('reports each step in order, with output, before going on', async () => {
     const steps: string[] = [];
+    const containers: string[] = [];
     const request = submission(ECHO, [['1', '1'], ['2', 'no'], ['3', '3']]);
     const result = await judge(request, config, undefined, {
       compiled: () => Promise.resolve(void steps.push('compiled')),
@@ -24,8 +25,16 @@ describe('following a run', () => {
         await new Promise((resolve) => setTimeout(resolve, 50));
         steps.push(`${ordinal} ${outcome} ${stdout.toString().trim()}`);
       },
+      container: ({ stage, startMs, executeMs }) => {
+        containers.push(stage);
+        expect(startMs).toBeGreaterThan(0);
+        // Compiling takes hundreds of milliseconds, and echoing a number far less.
+        if (stage === 'compile') expect(executeMs).toBeGreaterThan(50);
+        else expect(executeMs).toBeLessThan(startMs);
+      },
     });
     expect(steps).toEqual(['compiled', '1 AC 1', '2 WA 2']);
+    expect(containers).toEqual(['compile', 'run', 'run']);
     expect(result.tests.map((test) => test.outcome)).toEqual(['AC', 'WA', 'SKIPPED']);
   });
 

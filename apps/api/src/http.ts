@@ -11,6 +11,8 @@ export interface Route {
   limit?: 'authIp' | 'submissions';
   /** Largest JSON body in bytes. A route without it does not read a body. */
   bodyLimit?: number;
+  /** Answers with an event stream. */
+  stream?: boolean;
   handle(req: Request, res: Response): Promise<void>;
 }
 

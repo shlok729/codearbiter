@@ -18,8 +18,16 @@ export function isUniqueViolation(error: unknown): boolean {
   return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
 }
 
-/** True if the database could not be reached or dropped the connection. */
+// Raised by the driver itself. They have no code, and Prisma passes them on as they are.
+const DRIVER_TIMEOUTS = new Set([
+  'Query read timeout',
+  'timeout exceeded when trying to connect',
+  'Connection terminated due to connection timeout',
+]);
+
+/** True if the database could not be reached, dropped the connection or took too long. */
 export function isDatabaseUnavailable(error: unknown): boolean {
+  if (error instanceof Error && DRIVER_TIMEOUTS.has(error.message)) return true;
   if (error instanceof Prisma.PrismaClientInitializationError) return true;
   if (error instanceof Prisma.PrismaClientKnownRequestError) {
     // Connection, timeout and pool codes, then server shutdown states.
@@ -27,7 +35,8 @@ export function isDatabaseUnavailable(error: unknown): boolean {
       return true;
     }
     const state = sqlState(error);
-    return state !== undefined && /^(08|53|57P)/.test(state);
+    // 57014 is a statement that reached its time limit.
+    return state !== undefined && /^(08|53|57P|57014)/.test(state);
   }
   return false;
 }

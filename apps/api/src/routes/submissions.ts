@@ -32,7 +32,7 @@ const visibleTo = (user: SessionUser, id: string) => ({
   ...(user.role === 'ADMIN' ? {} : { userId: user.id }),
 });
 
-export function submissionRoutes({ db, config, updates }: Services): Route[] {
+export function submissionRoutes({ db, config, metrics, updates }: Services): Route[] {
   // Per API process. A browser needs only one stream.
   const openStreams = new Map<string, number>();
 
@@ -86,6 +86,7 @@ export function submissionRoutes({ db, config, updates }: Services): Route[] {
       method: 'get',
       path: '/api/v1/submissions/:id/events',
       access: 'user',
+      stream: true,
       handle: async (req, res) => {
         const id = Uuid.safeParse(req.params['id']);
         if (!id.success) throw notFound();
@@ -97,6 +98,7 @@ export function submissionRoutes({ db, config, updates }: Services): Route[] {
           });
         }
         openStreams.set(user.id, open + 1);
+        metrics.eventStreams.inc();
         try {
           await streamSubmission(res, {
             read: () => submissionEvent(db, visibleTo(user, id.data)),
@@ -106,6 +108,7 @@ export function submissionRoutes({ db, config, updates }: Services): Route[] {
             logger: req.log,
           });
         } finally {
+          metrics.eventStreams.dec();
           const left = (openStreams.get(user.id) ?? 1) - 1;
           if (left > 0) openStreams.set(user.id, left);
           else openStreams.delete(user.id);

@@ -1,22 +1,28 @@
 // Moves outbox events to BullMQ and recovers stranded runs. It never touches
 // Docker. Any number of these processes may run at once.
 import {
+  countUnfinishedRuns,
   createDatabase,
+  outboxBacklog,
   pruneOutbox,
   pruneSessions,
   reapExpiredRuns,
 } from '@codearbiter/database';
 import { JUDGE_QUEUE, PUBLISHER_HEARTBEATS, type JudgeJob } from '@codearbiter/shared';
 import { Queue } from 'bullmq';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { loadPublisherConfig } from './config.ts';
 import { publishBatch, recoverLostJobs, type Dispatcher } from './dispatch.ts';
 import { beat, serveHealth } from './health.ts';
 import { createLogger } from './logger.ts';
+import { createPublisherMetrics, type Backlog } from './metrics.ts';
 import { createRedis, hintSender } from './redis.ts';
 import { repeat } from './repeat.ts';
 
 const REAP_LIMIT = 100;
 const PRUNE_LIMIT = 1000;
+/** Shorter than Prometheus waits, so that a scrape survives an outage. */
+const BACKLOG_TIMEOUT_MS = 3000;
 
 const config = loadPublisherConfig(process.env);
 const id = config.PUBLISHER_ID;
@@ -33,12 +39,39 @@ const dispatcher: Dispatcher = { db, redis, queue, logger };
 const startedAt = new Date().toISOString();
 const stop = new AbortController();
 
+async function queueCounts(): Promise<Backlog['queue']> {
+  if (redis.status !== 'ready') throw new Error('Redis is not connected');
+  const counts = await queue.getJobCounts('waiting', 'prioritized', 'active');
+  return {
+    waiting: (counts['waiting'] ?? 0) + (counts['prioritized'] ?? 0),
+    active: counts['active'] ?? 0,
+  };
+}
+
+const metrics = createPublisherMetrics(async () => {
+  const deadline = new AbortController();
+  try {
+    return await Promise.race([
+      Promise.all([outboxBacklog(db), countUnfinishedRuns(db), queueCounts()]).then(
+        ([outbox, runs, counts]) => ({ outbox, runs, queue: counts }),
+      ),
+      sleep(BACKLOG_TIMEOUT_MS, undefined, { signal: deadline.signal }).then(() => {
+        throw new Error('reading the backlog took too long');
+      }),
+    ]);
+  } finally {
+    deadline.abort();
+  }
+});
+
 async function reap(): Promise<boolean> {
   const settled = await reapExpiredRuns(db, {
     limit: REAP_LIMIT,
     retryBaseMs: config.RETRY_BASE_MS,
   });
   for (const run of settled) {
+    metrics.reaped.inc();
+    metrics.settled(run);
     logger.warn(run, 'lease expired');
     hint(run.submissionId);
   }
@@ -57,7 +90,6 @@ async function prune(): Promise<boolean> {
 
 async function heartbeat(): Promise<boolean> {
   if (redis.status !== 'ready') return false;
-  const counts = await queue.getJobCounts('waiting', 'prioritized', 'active');
   await beat(
     redis,
     PUBLISHER_HEARTBEATS,
@@ -65,20 +97,18 @@ async function heartbeat(): Promise<boolean> {
       id,
       startedAt,
       seenAt: new Date().toISOString(),
-      queue: {
-        waiting: (counts['waiting'] ?? 0) + (counts['prioritized'] ?? 0),
-        active: counts['active'] ?? 0,
-      },
+      queue: await queueCounts(),
     },
     config.HEARTBEAT_INTERVAL_MS,
   );
   return false;
 }
 
-const health =
-  config.HEALTH_PORT === undefined
-    ? null
-    : await serveHealth(config.HEALTH_PORT, () => ({ status: 'ok', id, redis: redis.status }));
+const health = await serveHealth(
+  config,
+  () => ({ status: 'ok', id, redis: redis.status }),
+  metrics,
+);
 
 const task = (name: string, intervalMs: number, work: () => Promise<boolean>) =>
   repeat(name, work, { intervalMs, signal: stop.signal, logger });
@@ -92,7 +122,7 @@ const tasks = [
   ),
   task('reap', config.REAPER_INTERVAL_MS, reap),
   task('recover', config.RECOVERY_INTERVAL_MS, async () => {
-    await recoverLostJobs(dispatcher, config.RECOVERY_GRACE_MS);
+    metrics.recovered.inc(await recoverLostJobs(dispatcher, config.RECOVERY_GRACE_MS));
     return false;
   }),
   task('prune', config.PRUNE_INTERVAL_MS, prune),
